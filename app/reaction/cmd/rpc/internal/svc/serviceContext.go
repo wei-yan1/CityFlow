@@ -15,6 +15,7 @@ import (
 	"cityflow/app/reaction/cmd/rpc/internal/config"
 	reactionredis "cityflow/app/reaction/internal/adapter/redis"
 	"cityflow/internal/common/contract"
+	"cityflow/internal/platform/authn"
 	"cityflow/internal/platform/cache"
 	"cityflow/internal/platform/mq"
 	"cityflow/internal/platform/rpcctx"
@@ -30,6 +31,7 @@ type ServiceContext struct {
 	Publisher *mq.Publisher
 	Identity  identityclient.Identity
 	Secret    []byte
+	Status    *authn.StatusCache
 	redis     *cache.Redis
 	closeFn   func() error
 }
@@ -90,12 +92,27 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	}
 	publisher = mq.NewPublisherWithExchange(mqURL, exchange)
 
+	statusCache := authn.NewStatusCacheWithOptions(authn.StatusCacheOptions{TTL: time.Minute, CheckTimeout: 500 * time.Millisecond, FailureBackoff: 250 * time.Millisecond}, func(ctx context.Context, subject, token string) (bool, error) {
+		if identity == nil {
+			return false, errors.New("identity service is unavailable")
+		}
+		reply, err := identity.Verify(rpcctx.WithBearer(ctx, token), &identityclient.VerifyRequest{})
+		if err != nil {
+			if status.Code(err) == codes.Unauthenticated {
+				return false, nil
+			}
+			return false, err
+		}
+		return reply.GetActive() && reply.GetSubject() == subject, nil
+	})
+
 	s := &ServiceContext{
 		Config:    c,
 		Reaction:  reactionservice.New(reactionredis.New(redisCache.Client())),
 		Publisher: publisher,
 		Identity:  identity,
 		Secret:    []byte(secret),
+		Status:    statusCache,
 		redis:     redisCache,
 		closeFn: func() error {
 			if publisher != nil {
@@ -151,15 +168,8 @@ func (s *ServiceContext) Ping(ctx context.Context) error {
 }
 
 func (s *ServiceContext) AccountActive(ctx context.Context, subject, token string) (bool, error) {
-	if s.Identity == nil {
+	if s.Status == nil {
 		return false, errors.New("identity service is unavailable")
 	}
-	reply, err := s.Identity.Verify(rpcctx.WithBearer(ctx, token), &identityclient.VerifyRequest{})
-	if err != nil {
-		if status.Code(err) == codes.Unauthenticated {
-			return false, nil
-		}
-		return false, err
-	}
-	return reply.GetActive() && reply.GetSubject() == subject, nil
+	return s.Status.IsActive(ctx, subject, token)
 }

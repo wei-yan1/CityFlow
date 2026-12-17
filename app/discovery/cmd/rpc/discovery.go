@@ -40,6 +40,11 @@ func main() {
 
 	eventCtx, stopEvents := context.WithCancel(context.Background())
 	defer stopEvents()
+	go func() {
+		if err := authn.RunStatusInvalidations(eventCtx, ctx.Status, c.RabbitMQURL); err != nil && eventCtx.Err() == nil {
+			log.Printf("discovery auth invalidation consumer: %v", err)
+		}
+	}()
 	ctx.StartEvents(eventCtx)
 
 	jobCtx, stopJobs := context.WithCancel(context.Background())

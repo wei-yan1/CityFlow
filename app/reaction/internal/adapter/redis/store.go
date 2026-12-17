@@ -24,6 +24,11 @@ const (
 	userIndexPrefix   = "likes:user:"
 )
 
+// 【点赞链路 4/5 · Redis Lua】
+// 一条脚本干完四件事：SADD/SREM 改成员、SCARD 取真实总数、
+// 只有 changed == 1（这次确实加了或删了）才更新 ZSET 计数榜和用户点赞时间线。
+// 返回值 {count, changed} 直接给上层：changed 就是幂等标记，重复点赞不会重复计数。
+// 整段在 Redis 单线程里原子执行，不存在并发把 count 算错的可能。
 var setScript = goredis.NewScript(`
 local changed
 if ARGV[2] == '1' then

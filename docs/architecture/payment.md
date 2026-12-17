@@ -140,13 +140,24 @@ worker 每 20 个 tick 还会扫一遍 `COMPLETED` 任务，补建崩溃期间�
 
 `TaskService.Cancel` 成功把任务置为 `CANCELLED` 并在同一事务写 `task_outbox` 的 `task.cancelled.v1` 后：
 
-- Payment 消费事件并调用 `RefundCancelledTask`；任务创建者作为退款申请人，`cancel_reason` 写入 `payment_orders.refund_reason`；
-- 只有 `PAID` / `REFUND_PENDING` / `REFUND_FAILED` 可退；
+- Payment 消费事件并调用 `RefundCancelledTask`；任务创建者作为退款申请人，Task 自己保存的 `cancel_reason` 写入 `payment_orders.refund_reason`；
+- **未支付 `PENDING`**：先关渠道单，成功后再 CAS 关闭本地单并释放 `LOCKED` 券；渠道关单失败则让事件重试。若关单竞态发现渠道已支付，重新读取支付单后走退款，不释放已支付券；
+- **已支付 `PAID`**：走全额退款；退款成功转 `REFUNDED` 后释放 `USED` 券；
+- 只有 `PAID` / `REFUND_PENDING` / `REFUND_FAILED` 需要发起渠道退款；`PENDING` 只关闭不退款；
 - 结算已 `PROCESSING` / `PAID` / `UNKNOWN` 时拒绝退款（`409 骑手结算已开始或状态待核对`）；
 - 结算还是 `PENDING` 时，先用 CAS 把结算单改成 `FAILED`（取消打款），再发起退款；如果 worker 已抢到该结算单，CAS 失败，退款被拒绝；
 - 退款号固定为 `RF-<支付单号>`，重试幂等；
 - 渠道返回 `PROCESSING` 时支付单停在 `REFUND_PENDING`，由 worker 查询/重提；渠道明确失败落 `REFUND_FAILED`，不会静默当作成功；
+- `REFUNDED` 的所有路径（同步退款、退款通知、主动查单、对账）都调用统一的 `completeRefund`，它负责释放 `USED` 券；`Release` 幂等，可在崩溃/重试后补齐；
 - 慢渠道不会拖住用户的取消请求。
+
+历史遗留的 `PENDING` 支付单如果取消事件已丢失，`ReconcileOnce` 的 pending 扫描会读取对应任务；任务已是 `CANCELLED` 时复用同一条关闭/释放逻辑，因此不需要跨库手工改数据。
+
+历史 `CLOSED/REFUNDED/FAILED` 支付单如果仍带 `coupon_claim_id`，`ReconcileOnce` 每轮会先执行 `releaseOrphanedCoupons`：读取 Task，只有 Task 已是 `CANCELLED` 才释放对应 claim；`REFUNDED` 复用 `completeRefund`，`CLOSED/FAILED` 直接释放。释放成功后清空支付单的 `coupon_claim_id`，避免重复调用 Promotion。这个“只认已取消任务”的条件是刻意的：同一任务关闭旧单后可能马上创建新单并重新锁定同一张券，不能因为旧单终态就无条件释放。
+
+`payment_orders.coupon_claim_id` 是本地重试指针，不是优惠券状态事实。Payment 只在需要重试释放时保留它；`completeRefund`、关闭分支和终态补释放成功后都通过 `releaseCouponAndClear` 清空。审计仍看支付单自己的 `coupon_title/discount_fen`，券的 `status/task_id/payment_order_id/used_at` 始终由 Promotion 唯一写入。Promotion 的 `Lock` 只记录 `LOCKED` 和 `task_id`；支付成功时 Payment 才把 `payment_order_id`、`discount_fen`、`used_at` 交给 `MarkUsed`，因此“券锁给哪个任务”和“券实际核销到哪张支付单”是两个阶段，不允许 Payment 直接改 claim 表。
+
+后台线程不使用用户 JWT：Payment 进程用 `authn.PaymentWorkerToken` 派生 HMAC 凭证，Task 只对 `ListTasksInternal/GetTaskInternal` 放行只读，Promotion 只对 `Release` 放行释放。取消事件消费者也从同一个 worker context 派生，否则会出现“退款成功、释放券 401，只能等下一轮对账”的延迟闭环。
 
 ## 4. 状态机
 
@@ -229,7 +240,7 @@ MOCK 的二维码是 `cityflow-mock://pay/<orderNo>`，前端可直接把它渲�
 | `CITYFLOW_PAYMENT_PROVIDER` | `MOCK` | `MOCK` / `ALIPAY` / `WECHAT`，仅决定未指定 provider 时的默认渠道 |
 | `CITYFLOW_PAYMENT_FEE_BPS` | `0` | 平台费率，万分比；`0` 表示骑手拿全额 |
 | `CITYFLOW_PAYMENT_EXPIRE_MINUTES` | `30` | 支付单有效期 |
-| `CITYFLOW_PAYMENT_ALLOW_MOCK_PAY` | `true` | 是否开放 `/mock-pay`；生产务必设为 `false` |
+| `CITYFLOW_PAYMENT_ALLOW_MOCK_PAY` | `false` | 是否开放 `/mock-pay`；`scripts/microservices/start-local.ps1` 只在本地演示进程显式设为 `true`，生产保持默认关闭 |
 | `CITYFLOW_PAYMENT_NOTIFY_BASE_URL` | 空 | 用它拼 `<base>/api/v1/payment-notify/alipay|wechat` |
 | `CITYFLOW_PAYMENT_SETTLE_INTERVAL_SECONDS` | `30` | 结算 worker 轮询间隔 |
 | `ALIPAY_APP_ID` / `ALIPAY_PRIVATE_KEY(_FILE)` / `ALIPAY_PUBLIC_KEY(_FILE)` | 空 | 支付宝应用凭证；`_FILE` 优先 |

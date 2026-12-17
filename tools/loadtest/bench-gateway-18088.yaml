@@ -1,0 +1,52 @@
+﻿Name: gateway-api
+Host: 0.0.0.0
+Port: 18088
+Timeout: 0
+MaxConns: 2000
+Middlewares:
+  Log: false
+  Recover: false
+# Gateway verifies access tokens locally; this must match Identity/Task.
+JWTSecret: ""
+AuthStatusCacheTTLSeconds: 60
+RateLimitRPS: 30000
+RateLimitBurst: 60000
+RequestTimeoutSeconds: 15
+StartupReadyTimeoutSeconds: 60
+IdentityRPC:
+  Endpoints:
+    - 127.0.0.1:8090
+  NonBlock: true
+  Timeout: 5000
+TaskRPC:
+  Endpoints:
+    - 127.0.0.1:8091
+  NonBlock: true
+  Timeout: 5000
+DiscoveryRPC:
+  Endpoints:
+    - 127.0.0.1:8092
+  NonBlock: true
+  Timeout: 5000
+PaymentRPC:
+  Endpoints:
+    - 127.0.0.1:8094
+  NonBlock: true
+  Timeout: 5000
+TrackingRPC:
+  Endpoints:
+    - 127.0.0.1:8095
+  NonBlock: true
+  Timeout: 5000
+PromotionRPC:
+  Endpoints:
+    - 127.0.0.1:8098
+  NonBlock: true
+  Timeout: 5000
+ReactionRPC:
+  Endpoints:
+    - 127.0.0.1:8097
+  NonBlock: true
+  Timeout: 5000
+TrackingStreamURL: http://127.0.0.1:8093
+

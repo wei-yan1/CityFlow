@@ -39,6 +39,11 @@ func main() {
 
 	workCtx, stopWorkers := context.WithCancel(context.Background())
 	defer stopWorkers()
+	go func() {
+		if err := authn.RunStatusInvalidations(workCtx, ctx.Status, c.RabbitMQURL); err != nil && workCtx.Err() == nil {
+			log.Printf("reaction auth invalidation consumer: %v", err)
+		}
+	}()
 	ctx.StartWorkers(workCtx)
 
 	s := zrpc.MustNewServer(c.RpcServerConf, func(grpcServer *grpc.Server) {

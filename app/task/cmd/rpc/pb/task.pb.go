@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.12
 // 	protoc        v5.27.4
-// source: task.proto
+// source: app/task/cmd/rpc/task.proto
 
 package task
 
@@ -29,7 +29,7 @@ type Empty struct {
 
 func (x *Empty) Reset() {
 	*x = Empty{}
-	mi := &file_task_proto_msgTypes[0]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -41,7 +41,7 @@ func (x *Empty) String() string {
 func (*Empty) ProtoMessage() {}
 
 func (x *Empty) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[0]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -54,7 +54,7 @@ func (x *Empty) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Empty.ProtoReflect.Descriptor instead.
 func (*Empty) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{0}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{0}
 }
 
 type HealthReply struct {
@@ -67,7 +67,7 @@ type HealthReply struct {
 
 func (x *HealthReply) Reset() {
 	*x = HealthReply{}
-	mi := &file_task_proto_msgTypes[1]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79,7 +79,7 @@ func (x *HealthReply) String() string {
 func (*HealthReply) ProtoMessage() {}
 
 func (x *HealthReply) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[1]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -92,7 +92,7 @@ func (x *HealthReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthReply.ProtoReflect.Descriptor instead.
 func (*HealthReply) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{1}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *HealthReply) GetOk() bool {
@@ -120,7 +120,7 @@ type ListRequest struct {
 
 func (x *ListRequest) Reset() {
 	*x = ListRequest{}
-	mi := &file_task_proto_msgTypes[2]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -132,7 +132,7 @@ func (x *ListRequest) String() string {
 func (*ListRequest) ProtoMessage() {}
 
 func (x *ListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[2]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -145,7 +145,7 @@ func (x *ListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRequest.ProtoReflect.Descriptor instead.
 func (*ListRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{2}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *ListRequest) GetStatus() string {
@@ -178,7 +178,7 @@ type ListReply struct {
 
 func (x *ListReply) Reset() {
 	*x = ListReply{}
-	mi := &file_task_proto_msgTypes[3]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -190,7 +190,7 @@ func (x *ListReply) String() string {
 func (*ListReply) ProtoMessage() {}
 
 func (x *ListReply) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[3]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -203,7 +203,7 @@ func (x *ListReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListReply.ProtoReflect.Descriptor instead.
 func (*ListReply) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{3}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ListReply) GetBodyJson() []byte {
@@ -222,7 +222,7 @@ type GetRequest struct {
 
 func (x *GetRequest) Reset() {
 	*x = GetRequest{}
-	mi := &file_task_proto_msgTypes[4]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -234,7 +234,7 @@ func (x *GetRequest) String() string {
 func (*GetRequest) ProtoMessage() {}
 
 func (x *GetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[4]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -247,7 +247,7 @@ func (x *GetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
 func (*GetRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{4}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetRequest) GetId() string {
@@ -267,7 +267,7 @@ type CreateRequest struct {
 
 func (x *CreateRequest) Reset() {
 	*x = CreateRequest{}
-	mi := &file_task_proto_msgTypes[5]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -279,7 +279,7 @@ func (x *CreateRequest) String() string {
 func (*CreateRequest) ProtoMessage() {}
 
 func (x *CreateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[5]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -292,7 +292,7 @@ func (x *CreateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRequest.ProtoReflect.Descriptor instead.
 func (*CreateRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{5}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateRequest) GetBodyJson() []byte {
@@ -319,7 +319,7 @@ type UpdateRequest struct {
 
 func (x *UpdateRequest) Reset() {
 	*x = UpdateRequest{}
-	mi := &file_task_proto_msgTypes[6]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -331,7 +331,7 @@ func (x *UpdateRequest) String() string {
 func (*UpdateRequest) ProtoMessage() {}
 
 func (x *UpdateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[6]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -344,7 +344,7 @@ func (x *UpdateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRequest.ProtoReflect.Descriptor instead.
 func (*UpdateRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{6}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *UpdateRequest) GetId() string {
@@ -371,7 +371,7 @@ type CancelRequest struct {
 
 func (x *CancelRequest) Reset() {
 	*x = CancelRequest{}
-	mi := &file_task_proto_msgTypes[7]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -383,7 +383,7 @@ func (x *CancelRequest) String() string {
 func (*CancelRequest) ProtoMessage() {}
 
 func (x *CancelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[7]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -396,7 +396,7 @@ func (x *CancelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelRequest.ProtoReflect.Descriptor instead.
 func (*CancelRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{7}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CancelRequest) GetId() string {
@@ -422,7 +422,7 @@ type ClaimRequest struct {
 
 func (x *ClaimRequest) Reset() {
 	*x = ClaimRequest{}
-	mi := &file_task_proto_msgTypes[8]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -434,7 +434,7 @@ func (x *ClaimRequest) String() string {
 func (*ClaimRequest) ProtoMessage() {}
 
 func (x *ClaimRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[8]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -447,7 +447,7 @@ func (x *ClaimRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClaimRequest.ProtoReflect.Descriptor instead.
 func (*ClaimRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{8}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ClaimRequest) GetId() string {
@@ -467,7 +467,7 @@ type StatusRequest struct {
 
 func (x *StatusRequest) Reset() {
 	*x = StatusRequest{}
-	mi := &file_task_proto_msgTypes[9]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -479,7 +479,7 @@ func (x *StatusRequest) String() string {
 func (*StatusRequest) ProtoMessage() {}
 
 func (x *StatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[9]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -492,7 +492,7 @@ func (x *StatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StatusRequest.ProtoReflect.Descriptor instead.
 func (*StatusRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{9}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *StatusRequest) GetId() string {
@@ -520,7 +520,7 @@ type PickupRequest struct {
 
 func (x *PickupRequest) Reset() {
 	*x = PickupRequest{}
-	mi := &file_task_proto_msgTypes[10]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +532,7 @@ func (x *PickupRequest) String() string {
 func (*PickupRequest) ProtoMessage() {}
 
 func (x *PickupRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[10]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,7 +545,7 @@ func (x *PickupRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PickupRequest.ProtoReflect.Descriptor instead.
 func (*PickupRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{10}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PickupRequest) GetId() string {
@@ -578,7 +578,7 @@ type TaskReply struct {
 
 func (x *TaskReply) Reset() {
 	*x = TaskReply{}
-	mi := &file_task_proto_msgTypes[11]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -590,7 +590,7 @@ func (x *TaskReply) String() string {
 func (*TaskReply) ProtoMessage() {}
 
 func (x *TaskReply) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[11]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -603,7 +603,7 @@ func (x *TaskReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskReply.ProtoReflect.Descriptor instead.
 func (*TaskReply) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{11}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *TaskReply) GetBodyJson() []byte {
@@ -622,7 +622,7 @@ type JsonReply struct {
 
 func (x *JsonReply) Reset() {
 	*x = JsonReply{}
-	mi := &file_task_proto_msgTypes[12]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -634,7 +634,7 @@ func (x *JsonReply) String() string {
 func (*JsonReply) ProtoMessage() {}
 
 func (x *JsonReply) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[12]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -647,7 +647,7 @@ func (x *JsonReply) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JsonReply.ProtoReflect.Descriptor instead.
 func (*JsonReply) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{12}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *JsonReply) GetBodyJson() []byte {
@@ -666,7 +666,7 @@ type JsonBody struct {
 
 func (x *JsonBody) Reset() {
 	*x = JsonBody{}
-	mi := &file_task_proto_msgTypes[13]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -678,7 +678,7 @@ func (x *JsonBody) String() string {
 func (*JsonBody) ProtoMessage() {}
 
 func (x *JsonBody) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[13]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -691,7 +691,7 @@ func (x *JsonBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JsonBody.ProtoReflect.Descriptor instead.
 func (*JsonBody) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{13}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *JsonBody) GetBodyJson() []byte {
@@ -710,7 +710,7 @@ type IdRequest struct {
 
 func (x *IdRequest) Reset() {
 	*x = IdRequest{}
-	mi := &file_task_proto_msgTypes[14]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -722,7 +722,7 @@ func (x *IdRequest) String() string {
 func (*IdRequest) ProtoMessage() {}
 
 func (x *IdRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[14]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -735,7 +735,7 @@ func (x *IdRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdRequest.ProtoReflect.Descriptor instead.
 func (*IdRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{14}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *IdRequest) GetId() string {
@@ -755,7 +755,7 @@ type IdBody struct {
 
 func (x *IdBody) Reset() {
 	*x = IdBody{}
-	mi := &file_task_proto_msgTypes[15]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -767,7 +767,7 @@ func (x *IdBody) String() string {
 func (*IdBody) ProtoMessage() {}
 
 func (x *IdBody) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[15]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -780,7 +780,7 @@ func (x *IdBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IdBody.ProtoReflect.Descriptor instead.
 func (*IdBody) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{15}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *IdBody) GetId() string {
@@ -808,7 +808,7 @@ type ListQuery struct {
 
 func (x *ListQuery) Reset() {
 	*x = ListQuery{}
-	mi := &file_task_proto_msgTypes[16]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -820,7 +820,7 @@ func (x *ListQuery) String() string {
 func (*ListQuery) ProtoMessage() {}
 
 func (x *ListQuery) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[16]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -833,7 +833,7 @@ func (x *ListQuery) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListQuery.ProtoReflect.Descriptor instead.
 func (*ListQuery) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{16}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListQuery) GetStatus() string {
@@ -868,7 +868,7 @@ type ResolveIncidentRequest struct {
 
 func (x *ResolveIncidentRequest) Reset() {
 	*x = ResolveIncidentRequest{}
-	mi := &file_task_proto_msgTypes[17]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -880,7 +880,7 @@ func (x *ResolveIncidentRequest) String() string {
 func (*ResolveIncidentRequest) ProtoMessage() {}
 
 func (x *ResolveIncidentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[17]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -893,7 +893,7 @@ func (x *ResolveIncidentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveIncidentRequest.ProtoReflect.Descriptor instead.
 func (*ResolveIncidentRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{17}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ResolveIncidentRequest) GetId() string {
@@ -928,7 +928,7 @@ type CommentRequest struct {
 
 func (x *CommentRequest) Reset() {
 	*x = CommentRequest{}
-	mi := &file_task_proto_msgTypes[18]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -940,7 +940,7 @@ func (x *CommentRequest) String() string {
 func (*CommentRequest) ProtoMessage() {}
 
 func (x *CommentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[18]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -953,7 +953,7 @@ func (x *CommentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommentRequest.ProtoReflect.Descriptor instead.
 func (*CommentRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{18}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *CommentRequest) GetFeedbackId() string {
@@ -989,7 +989,7 @@ type CommentListRequest struct {
 
 func (x *CommentListRequest) Reset() {
 	*x = CommentListRequest{}
-	mi := &file_task_proto_msgTypes[19]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1001,7 +1001,7 @@ func (x *CommentListRequest) String() string {
 func (*CommentListRequest) ProtoMessage() {}
 
 func (x *CommentListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[19]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1014,7 +1014,7 @@ func (x *CommentListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommentListRequest.ProtoReflect.Descriptor instead.
 func (*CommentListRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{19}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CommentListRequest) GetFeedbackId() string {
@@ -1056,7 +1056,7 @@ type CommentThreadRequest struct {
 
 func (x *CommentThreadRequest) Reset() {
 	*x = CommentThreadRequest{}
-	mi := &file_task_proto_msgTypes[20]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1068,7 +1068,7 @@ func (x *CommentThreadRequest) String() string {
 func (*CommentThreadRequest) ProtoMessage() {}
 
 func (x *CommentThreadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_task_proto_msgTypes[20]
+	mi := &file_app_task_cmd_rpc_task_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1081,7 +1081,7 @@ func (x *CommentThreadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommentThreadRequest.ProtoReflect.Descriptor instead.
 func (*CommentThreadRequest) Descriptor() ([]byte, []int) {
-	return file_task_proto_rawDescGZIP(), []int{20}
+	return file_app_task_cmd_rpc_task_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CommentThreadRequest) GetFeedbackId() string {
@@ -1105,12 +1105,11 @@ func (x *CommentThreadRequest) GetLimit() int32 {
 	return 0
 }
 
-var File_task_proto protoreflect.FileDescriptor
+var File_app_task_cmd_rpc_task_proto protoreflect.FileDescriptor
 
-const file_task_proto_rawDesc = "" +
+const file_app_task_cmd_rpc_task_proto_rawDesc = "" +
 	"\n" +
-	"\n" +
-	"task.proto\x12\x04task\"\a\n" +
+	"\x1bapp/task/cmd/rpc/task.proto\x12\x04task\"\a\n" +
 	"\x05Empty\"7\n" +
 	"\vHealthReply\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x18\n" +
@@ -1177,7 +1176,7 @@ const file_task_proto_rawDesc = "" +
 	"\vfeedback_id\x18\x01 \x01(\tR\n" +
 	"feedbackId\x12\x17\n" +
 	"\aroot_id\x18\x02 \x01(\tR\x06rootId\x12\x14\n" +
-	"\x05limit\x18\x03 \x01(\x05R\x05limit2\xad\x10\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit2\xd2\x11\n" +
 	"\x04Task\x12(\n" +
 	"\x06Health\x12\v.task.Empty\x1a\x11.task.HealthReply\x12.\n" +
 	"\vSetReaction\x12\x0e.task.JsonBody\x1a\x0f.task.JsonReply\x121\n" +
@@ -1215,7 +1214,10 @@ const file_task_proto_rawDesc = "" +
 	"\vUpdateRider\x12\f.task.IdBody\x1a\x0f.task.JsonReply\x120\n" +
 	"\fArchiveRider\x12\x0f.task.IdRequest\x1a\x0f.task.JsonReply\x124\n" +
 	"\x10ListRiderReports\x12\x0f.task.ListQuery\x1a\x0f.task.JsonReply\x123\n" +
-	"\x12ResolveRiderReport\x12\f.task.IdBody\x1a\x0f.task.JsonReply\x123\n" +
+	"\x12ResolveRiderReport\x12\f.task.IdBody\x1a\x0f.task.JsonReply\x124\n" +
+	"\x11ListNotifications\x12\x0e.task.JsonBody\x1a\x0f.task.JsonReply\x123\n" +
+	"\x13UnreadNotifications\x12\v.task.Empty\x1a\x0f.task.JsonReply\x128\n" +
+	"\x15MarkNotificationsRead\x12\x0e.task.JsonBody\x1a\x0f.task.JsonReply\x123\n" +
 	"\x0fGetTaskInternal\x12\x0f.task.IdRequest\x1a\x0f.task.JsonReply\x125\n" +
 	"\x11ListTasksInternal\x12\x0f.task.ListQuery\x1a\x0f.task.JsonReply\x122\n" +
 	"\x0eGetRiderByUser\x12\x0f.task.IdRequest\x1a\x0f.task.JsonReply\x120\n" +
@@ -1223,19 +1225,19 @@ const file_task_proto_rawDesc = "" +
 	"\x0eProvisionRider\x12\f.task.IdBody\x1a\x0f.task.JsonReplyB#Z!cityflow/app/task/cmd/rpc/pb;taskb\x06proto3"
 
 var (
-	file_task_proto_rawDescOnce sync.Once
-	file_task_proto_rawDescData []byte
+	file_app_task_cmd_rpc_task_proto_rawDescOnce sync.Once
+	file_app_task_cmd_rpc_task_proto_rawDescData []byte
 )
 
-func file_task_proto_rawDescGZIP() []byte {
-	file_task_proto_rawDescOnce.Do(func() {
-		file_task_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_task_proto_rawDesc), len(file_task_proto_rawDesc)))
+func file_app_task_cmd_rpc_task_proto_rawDescGZIP() []byte {
+	file_app_task_cmd_rpc_task_proto_rawDescOnce.Do(func() {
+		file_app_task_cmd_rpc_task_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_app_task_cmd_rpc_task_proto_rawDesc), len(file_app_task_cmd_rpc_task_proto_rawDesc)))
 	})
-	return file_task_proto_rawDescData
+	return file_app_task_cmd_rpc_task_proto_rawDescData
 }
 
-var file_task_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
-var file_task_proto_goTypes = []any{
+var file_app_task_cmd_rpc_task_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_app_task_cmd_rpc_task_proto_goTypes = []any{
 	(*Empty)(nil),                  // 0: task.Empty
 	(*HealthReply)(nil),            // 1: task.HealthReply
 	(*ListRequest)(nil),            // 2: task.ListRequest
@@ -1258,7 +1260,7 @@ var file_task_proto_goTypes = []any{
 	(*CommentListRequest)(nil),     // 19: task.CommentListRequest
 	(*CommentThreadRequest)(nil),   // 20: task.CommentThreadRequest
 }
-var file_task_proto_depIdxs = []int32{
+var file_app_task_cmd_rpc_task_proto_depIdxs = []int32{
 	0,  // 0: task.Task.Health:input_type -> task.Empty
 	13, // 1: task.Task.SetReaction:input_type -> task.JsonBody
 	13, // 2: task.Task.ReactionStates:input_type -> task.JsonBody
@@ -1295,79 +1297,85 @@ var file_task_proto_depIdxs = []int32{
 	14, // 33: task.Task.ArchiveRider:input_type -> task.IdRequest
 	16, // 34: task.Task.ListRiderReports:input_type -> task.ListQuery
 	15, // 35: task.Task.ResolveRiderReport:input_type -> task.IdBody
-	14, // 36: task.Task.GetTaskInternal:input_type -> task.IdRequest
-	16, // 37: task.Task.ListTasksInternal:input_type -> task.ListQuery
-	14, // 38: task.Task.GetRiderByUser:input_type -> task.IdRequest
-	14, // 39: task.Task.GetRiderByID:input_type -> task.IdRequest
-	15, // 40: task.Task.ProvisionRider:input_type -> task.IdBody
-	1,  // 41: task.Task.Health:output_type -> task.HealthReply
-	12, // 42: task.Task.SetReaction:output_type -> task.JsonReply
-	12, // 43: task.Task.ReactionStates:output_type -> task.JsonReply
-	12, // 44: task.Task.ListMyReactions:output_type -> task.JsonReply
-	3,  // 45: task.Task.List:output_type -> task.ListReply
-	11, // 46: task.Task.Get:output_type -> task.TaskReply
-	11, // 47: task.Task.Create:output_type -> task.TaskReply
-	11, // 48: task.Task.Update:output_type -> task.TaskReply
-	11, // 49: task.Task.Cancel:output_type -> task.TaskReply
-	11, // 50: task.Task.Claim:output_type -> task.TaskReply
-	11, // 51: task.Task.UpdateStatus:output_type -> task.TaskReply
-	11, // 52: task.Task.AdvancePickup:output_type -> task.TaskReply
-	12, // 53: task.Task.GetMe:output_type -> task.JsonReply
-	12, // 54: task.Task.UpdateMe:output_type -> task.JsonReply
-	12, // 55: task.Task.SetMyStatus:output_type -> task.JsonReply
-	12, // 56: task.Task.ArchiveMe:output_type -> task.JsonReply
-	12, // 57: task.Task.ListOpenTasks:output_type -> task.JsonReply
-	11, // 58: task.Task.ClaimWithRules:output_type -> task.TaskReply
-	12, // 59: task.Task.CreateIncident:output_type -> task.JsonReply
-	12, // 60: task.Task.ResolveIncident:output_type -> task.JsonReply
-	12, // 61: task.Task.ListIncidents:output_type -> task.JsonReply
-	12, // 62: task.Task.TaskRider:output_type -> task.JsonReply
-	12, // 63: task.Task.CreateRiderFeedback:output_type -> task.JsonReply
-	12, // 64: task.Task.CreateRiderComment:output_type -> task.JsonReply
-	12, // 65: task.Task.ListRiderComments:output_type -> task.JsonReply
-	12, // 66: task.Task.ListRiderCommentThread:output_type -> task.JsonReply
-	12, // 67: task.Task.HideRiderComment:output_type -> task.JsonReply
-	12, // 68: task.Task.CallRider:output_type -> task.JsonReply
-	12, // 69: task.Task.PublicRider:output_type -> task.JsonReply
-	12, // 70: task.Task.ListRiders:output_type -> task.JsonReply
-	12, // 71: task.Task.CreateRider:output_type -> task.JsonReply
-	12, // 72: task.Task.GetRiderAdmin:output_type -> task.JsonReply
-	12, // 73: task.Task.UpdateRider:output_type -> task.JsonReply
-	12, // 74: task.Task.ArchiveRider:output_type -> task.JsonReply
-	12, // 75: task.Task.ListRiderReports:output_type -> task.JsonReply
-	12, // 76: task.Task.ResolveRiderReport:output_type -> task.JsonReply
-	12, // 77: task.Task.GetTaskInternal:output_type -> task.JsonReply
-	12, // 78: task.Task.ListTasksInternal:output_type -> task.JsonReply
-	12, // 79: task.Task.GetRiderByUser:output_type -> task.JsonReply
-	12, // 80: task.Task.GetRiderByID:output_type -> task.JsonReply
-	12, // 81: task.Task.ProvisionRider:output_type -> task.JsonReply
-	41, // [41:82] is the sub-list for method output_type
-	0,  // [0:41] is the sub-list for method input_type
+	13, // 36: task.Task.ListNotifications:input_type -> task.JsonBody
+	0,  // 37: task.Task.UnreadNotifications:input_type -> task.Empty
+	13, // 38: task.Task.MarkNotificationsRead:input_type -> task.JsonBody
+	14, // 39: task.Task.GetTaskInternal:input_type -> task.IdRequest
+	16, // 40: task.Task.ListTasksInternal:input_type -> task.ListQuery
+	14, // 41: task.Task.GetRiderByUser:input_type -> task.IdRequest
+	14, // 42: task.Task.GetRiderByID:input_type -> task.IdRequest
+	15, // 43: task.Task.ProvisionRider:input_type -> task.IdBody
+	1,  // 44: task.Task.Health:output_type -> task.HealthReply
+	12, // 45: task.Task.SetReaction:output_type -> task.JsonReply
+	12, // 46: task.Task.ReactionStates:output_type -> task.JsonReply
+	12, // 47: task.Task.ListMyReactions:output_type -> task.JsonReply
+	3,  // 48: task.Task.List:output_type -> task.ListReply
+	11, // 49: task.Task.Get:output_type -> task.TaskReply
+	11, // 50: task.Task.Create:output_type -> task.TaskReply
+	11, // 51: task.Task.Update:output_type -> task.TaskReply
+	11, // 52: task.Task.Cancel:output_type -> task.TaskReply
+	11, // 53: task.Task.Claim:output_type -> task.TaskReply
+	11, // 54: task.Task.UpdateStatus:output_type -> task.TaskReply
+	11, // 55: task.Task.AdvancePickup:output_type -> task.TaskReply
+	12, // 56: task.Task.GetMe:output_type -> task.JsonReply
+	12, // 57: task.Task.UpdateMe:output_type -> task.JsonReply
+	12, // 58: task.Task.SetMyStatus:output_type -> task.JsonReply
+	12, // 59: task.Task.ArchiveMe:output_type -> task.JsonReply
+	12, // 60: task.Task.ListOpenTasks:output_type -> task.JsonReply
+	11, // 61: task.Task.ClaimWithRules:output_type -> task.TaskReply
+	12, // 62: task.Task.CreateIncident:output_type -> task.JsonReply
+	12, // 63: task.Task.ResolveIncident:output_type -> task.JsonReply
+	12, // 64: task.Task.ListIncidents:output_type -> task.JsonReply
+	12, // 65: task.Task.TaskRider:output_type -> task.JsonReply
+	12, // 66: task.Task.CreateRiderFeedback:output_type -> task.JsonReply
+	12, // 67: task.Task.CreateRiderComment:output_type -> task.JsonReply
+	12, // 68: task.Task.ListRiderComments:output_type -> task.JsonReply
+	12, // 69: task.Task.ListRiderCommentThread:output_type -> task.JsonReply
+	12, // 70: task.Task.HideRiderComment:output_type -> task.JsonReply
+	12, // 71: task.Task.CallRider:output_type -> task.JsonReply
+	12, // 72: task.Task.PublicRider:output_type -> task.JsonReply
+	12, // 73: task.Task.ListRiders:output_type -> task.JsonReply
+	12, // 74: task.Task.CreateRider:output_type -> task.JsonReply
+	12, // 75: task.Task.GetRiderAdmin:output_type -> task.JsonReply
+	12, // 76: task.Task.UpdateRider:output_type -> task.JsonReply
+	12, // 77: task.Task.ArchiveRider:output_type -> task.JsonReply
+	12, // 78: task.Task.ListRiderReports:output_type -> task.JsonReply
+	12, // 79: task.Task.ResolveRiderReport:output_type -> task.JsonReply
+	12, // 80: task.Task.ListNotifications:output_type -> task.JsonReply
+	12, // 81: task.Task.UnreadNotifications:output_type -> task.JsonReply
+	12, // 82: task.Task.MarkNotificationsRead:output_type -> task.JsonReply
+	12, // 83: task.Task.GetTaskInternal:output_type -> task.JsonReply
+	12, // 84: task.Task.ListTasksInternal:output_type -> task.JsonReply
+	12, // 85: task.Task.GetRiderByUser:output_type -> task.JsonReply
+	12, // 86: task.Task.GetRiderByID:output_type -> task.JsonReply
+	12, // 87: task.Task.ProvisionRider:output_type -> task.JsonReply
+	44, // [44:88] is the sub-list for method output_type
+	0,  // [0:44] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
 	0,  // [0:0] is the sub-list for extension extendee
 	0,  // [0:0] is the sub-list for field type_name
 }
 
-func init() { file_task_proto_init() }
-func file_task_proto_init() {
-	if File_task_proto != nil {
+func init() { file_app_task_cmd_rpc_task_proto_init() }
+func file_app_task_cmd_rpc_task_proto_init() {
+	if File_app_task_cmd_rpc_task_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_task_proto_rawDesc), len(file_task_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_app_task_cmd_rpc_task_proto_rawDesc), len(file_app_task_cmd_rpc_task_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_task_proto_goTypes,
-		DependencyIndexes: file_task_proto_depIdxs,
-		MessageInfos:      file_task_proto_msgTypes,
+		GoTypes:           file_app_task_cmd_rpc_task_proto_goTypes,
+		DependencyIndexes: file_app_task_cmd_rpc_task_proto_depIdxs,
+		MessageInfos:      file_app_task_cmd_rpc_task_proto_msgTypes,
 	}.Build()
-	File_task_proto = out.File
-	file_task_proto_goTypes = nil
-	file_task_proto_depIdxs = nil
+	File_app_task_cmd_rpc_task_proto = out.File
+	file_app_task_cmd_rpc_task_proto_goTypes = nil
+	file_app_task_cmd_rpc_task_proto_depIdxs = nil
 }

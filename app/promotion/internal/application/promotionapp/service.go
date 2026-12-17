@@ -2,12 +2,14 @@ package promotionapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
 	"cityflow/app/promotion/internal/domain/coupon"
+	"cityflow/internal/platform/lock"
 )
 
 type Page struct {
@@ -35,6 +37,20 @@ type CouponGate interface {
 	Consume(ctx context.Context, couponID string) error
 	Remaining(ctx context.Context, couponID string) (int64, bool, error)
 	Reset(ctx context.Context, item *coupon.Coupon) error
+}
+
+// claimLockKeyPrefix 是领券锁的业务 key 契约。
+//
+// 它留在 application 层而不是 platform 包：改前缀会让线上正在持有的锁失效，
+// 这是业务决策；platform/lock 只提供机制，不猜业务键。
+const claimLockKeyPrefix = "prs:claim:lock:"
+
+// claimLockKey 的粒度是 (coupon, user)。
+//
+// 只按 coupon 加锁会把整张券串行化，热点券直接不可用；带上 userID 后
+// 不同用户之间完全不互斥，锁只挡住“同一用户重复点”。
+func claimLockKey(userID, couponID string) string {
+	return claimLockKeyPrefix + couponID + ":" + userID
 }
 
 type Store interface {
@@ -65,10 +81,35 @@ type Service struct {
 	now   func() time.Time
 	gate  CouponGate
 	async *AsyncClaimer
+	lock  lock.Locker
+	// lockTTL 要覆盖一次领券事务，lockWait 是同一用户并发请求的排队时间。
+	lockTTL  time.Duration
+	lockWait time.Duration
 }
 
+const (
+	defaultClaimLockTTL  = 3 * time.Second
+	defaultClaimLockWait = 200 * time.Millisecond
+)
+
 func New(store Store) *Service {
-	return &Service{store: store, now: func() time.Time { return time.Now().UTC() }}
+	return &Service{
+		store: store, now: func() time.Time { return time.Now().UTC() },
+		lockTTL: defaultClaimLockTTL, lockWait: defaultClaimLockWait,
+	}
+}
+
+// WithClaimLock 为同步领券链路装上按 (user, coupon) 粒度的互斥锁。
+// locker 为 nil 时保持原有行为：完全依赖数据库约束。
+func (s *Service) WithClaimLock(locker lock.Locker, ttl, wait time.Duration) *Service {
+	s.lock = locker
+	if ttl > 0 {
+		s.lockTTL = ttl
+	}
+	if wait >= 0 {
+		s.lockWait = wait
+	}
+	return s
 }
 
 // WithGate 挂上 Redis 只读闸门。gate 为 nil 时全部请求直接走 MySQL。
@@ -156,7 +197,7 @@ func (s *Service) ClaimWithIdempotency(ctx context.Context, userID, couponID, id
 			return nil, fmt.Errorf("%w: %s", coupon.ErrConflict, reason)
 		}
 	}
-	item, err := s.store.ClaimCoupon(ctx, userID, couponID, key, now)
+	item, err := s.claimWithLock(ctx, userID, couponID, key, now)
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +207,60 @@ func (s *Service) ClaimWithIdempotency(ctx context.Context, userID, couponID, id
 		}
 	}
 	return item, nil
+}
+
+// claimWithLock 在数据库事务外加上按 (user, coupon) 粒度的互斥。
+//
+// 锁只降低同一用户的并发事务冲突，正确性仍由 coupon_claims 的唯一键和
+// coupons 的条件 UPDATE 保证。抢不到锁时先用幂等键回读一次：重放请求本该
+// 返回已有结果，不该看到“请稍后重试”。
+//
+// 只锁住一次数据库事务，不锁缓存校验，避免把热点券的读路径也串行化。
+func (s *Service) claimWithLock(ctx context.Context, userID, couponID, key string, now time.Time) (*coupon.UserCoupon, error) {
+	if s.lock == nil {
+		return s.store.ClaimCoupon(ctx, userID, couponID, key, now)
+	}
+	// 幂等重放是纯读：命中已落库的结果就直接返回，不必排队抢锁。
+	if item, hit := s.lookupIdempotent(ctx, userID, couponID, key); hit {
+		return item, nil
+	}
+	var item *coupon.UserCoupon
+	err := lock.With(ctx, s.lock, claimLockKey(userID, couponID), s.lockTTL, s.lockWait,
+		func(ctx context.Context) error {
+			claimed, claimErr := s.store.ClaimCoupon(ctx, userID, couponID, key, now)
+			if claimErr != nil {
+				return claimErr
+			}
+			item = claimed
+			return nil
+		})
+	if err == nil {
+		return item, nil
+	}
+	if errors.Is(err, lock.ErrBusy) {
+		// 等待超时：前一个请求可能刚好写完，用同一个幂等键再读一次。
+		if existing, hit := s.lookupIdempotent(ctx, userID, couponID, key); hit {
+			return existing, nil
+		}
+		return nil, fmt.Errorf("%w: 请求处理中，请稍后重试", coupon.ErrConflict)
+	}
+	return nil, err
+}
+
+// lookupIdempotent 返回幂等键上的已有结果。第二个返回值表示“确实命中”，
+// 与“查询失败”区分开：查询失败不能让调用方以为这张券还没领过。
+func (s *Service) lookupIdempotent(ctx context.Context, userID, couponID, key string) (*coupon.UserCoupon, bool) {
+	if key == "" {
+		return nil, false
+	}
+	item, err := s.store.ClaimByIdempotency(ctx, userID, couponID, key)
+	if err == nil {
+		return item, true
+	}
+	if !errors.Is(err, coupon.ErrNotFound) {
+		log.Printf("promotion: read idempotent claim %s/%s: %v", couponID, userID, err)
+	}
+	return nil, false
 }
 
 // Redeem consumes one seat of a batch redeem code and grants a coupon claim

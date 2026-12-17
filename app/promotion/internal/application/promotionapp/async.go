@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"strings"
 	"time"
 
@@ -52,7 +53,8 @@ type ClaimReservation struct {
 type ReservationStore interface {
 	Reserve(ctx context.Context, userID, couponID, idempotencyKey, claimID string, now time.Time) (*ClaimReservation, error)
 	Release(ctx context.Context, reservation *ClaimReservation, reason string) error
-	Complete(ctx context.Context, reservation *ClaimReservation, claimID, status, reason string) error
+	// Complete 返回 false 表示预约已被 Release 终结，本次结果没有写入。
+	Complete(ctx context.Context, reservation *ClaimReservation, claimID, status, reason string) (bool, error)
 	Result(ctx context.Context, userID, couponID, idempotencyKey string) (*ClaimReservation, bool, error)
 }
 
@@ -94,10 +96,15 @@ func (a *AsyncClaimer) Claim(ctx context.Context, userID, couponID, idempotencyK
 		current, found, stateErr := a.reservations.Result(ctx, userID, couponID, idempotencyKey)
 		if stateErr == nil && found {
 			reservation = current
-		} else {
-			// 确实没留下预约（或 Redis 整体不可用）：交回 Service 走同步 DB 事务。
-			log.Printf("promotion: reserve claim %s/%s: %v", couponID, userID, err)
+		} else if isDefiniteFailure(err) {
+			// 连接建立失败这类错误可以确定脚本没有执行，回退同步事务是安全的。
+			log.Printf("promotion: reserve claim %s/%s, fallback to database: %v", couponID, userID, err)
 			return nil, false, nil
+		} else {
+			// 超时/取消属于“结果未知”：脚本可能已经扣了库存和限领，此时再走同步
+			// DB 事务会重复扣减。让客户端用同一个幂等键重试，结果会被幂等键命中。
+			log.Printf("promotion: reserve claim %s/%s result unknown, ask client to retry: %v", couponID, userID, err)
+			return nil, true, coupon.ErrPending
 		}
 	}
 	if reservation == nil {
@@ -365,9 +372,16 @@ func (w *ClaimWorker) applyOutcome(ctx context.Context, reservation *ClaimReserv
 		err = fmt.Errorf("%w: empty claim result", coupon.ErrUnavailable)
 	}
 	if err == nil {
-		if cerr := w.reservations.Complete(ctx, reservation, item.ID, "ok", ""); cerr != nil {
+		applied, cerr := w.reservations.Complete(ctx, reservation, item.ID, "ok", "")
+		if cerr != nil {
 			log.Printf("promotion: complete claim reservation %s: %v", reservation.EventID, cerr)
 			return
+		}
+		if !applied {
+			// 预约已被 Release 终结：库存已经加回去了，但这条 claim 确实落库了。
+			// 不在这里反向扣库存（会引入新的竞态），只告警；Redis 与 DB 的偏差
+			// 由 ReconcileCouponCache 按 DB 权威值向下修正。
+			log.Printf("promotion: reservation %s already released but claim %s committed, waiting for cache reconcile", reservation.EventID, item.ID)
 		}
 		if aerr := w.queue.Ack(ctx, reservation.EventID); aerr != nil {
 			log.Printf("promotion: ack claim event %s: %v", reservation.EventID, aerr)
@@ -380,12 +394,10 @@ func (w *ClaimWorker) applyOutcome(ctx context.Context, reservation *ClaimReserv
 		log.Printf("promotion: claim %s failed, will retry: %v", reservation.EventID, err)
 		return
 	}
+	// Release 自身就是 CAS（status 必须是 pending），成功后已经写入 failed 和 reason，
+	// 因此不再需要额外调一次 Complete(failed)：多写一次反而可能覆盖成功路径的结果。
 	if rerr := w.reservations.Release(ctx, reservation, reason); rerr != nil {
 		log.Printf("promotion: release reservation %s: %v", reservation.EventID, rerr)
-		return
-	}
-	if cerr := w.reservations.Complete(ctx, reservation, "", "failed", reason); cerr != nil {
-		log.Printf("promotion: fail reservation %s: %v", reservation.EventID, cerr)
 		return
 	}
 	if aerr := w.queue.Ack(ctx, reservation.EventID); aerr != nil {
@@ -409,6 +421,24 @@ func claimFailureReason(err error) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// isDefiniteFailure 判断一次 Redis 调用是否“确定没有执行”。
+//
+// 这个区分决定能不能安全回退到同步 DB 事务：连接被拒绝说明命令根本没发出去，
+// 回退是安全的；超时或取消则无法排除脚本已经在服务端跑完，回退会重复扣减。
+func isDefiniteFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return false
+	}
+	return true
 }
 
 func sleepContext(ctx context.Context, d time.Duration) bool {

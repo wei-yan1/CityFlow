@@ -13,7 +13,6 @@ import (
 	discoveryclient "cityflow/app/discovery/cmd/rpc/discoveryclient"
 	"cityflow/app/gateway/cmd/api/internal/config"
 	identityclient "cityflow/app/identity/cmd/rpc/identityclient"
-	notificationclient "cityflow/app/notification/cmd/rpc/notificationclient"
 	paymentclient "cityflow/app/payment/cmd/rpc/paymentclient"
 	promotionclient "cityflow/app/promotion/cmd/rpc/promotionclient"
 	reactionclient "cityflow/app/reaction/cmd/rpc/reactionclient"
@@ -28,17 +27,16 @@ import (
 )
 
 type ServiceContext struct {
-	Config       config.Config
-	Identity     identityclient.Identity
-	Task         taskclient.Task
-	Discovery    discoveryclient.Discovery
-	Payment      paymentclient.Payment
-	Tracking     trackingclient.Tracking
-	Promotion    promotionclient.Promotion
-	Notification notificationclient.Notification
-	Reaction     reactionclient.Reaction
-	Secret       []byte
-	Status       *authn.StatusCache
+	Config    config.Config
+	Identity  identityclient.Identity
+	Task      taskclient.Task
+	Discovery discoveryclient.Discovery
+	Payment   paymentclient.Payment
+	Tracking  trackingclient.Tracking
+	Promotion promotionclient.Promotion
+	Reaction  reactionclient.Reaction
+	Secret    []byte
+	Status    *authn.StatusCache
 }
 
 func NewServiceContext(c config.Config) (*ServiceContext, error) {
@@ -59,9 +57,6 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	}
 	if len(c.PromotionRPC.Endpoints) == 0 {
 		return nil, errors.New("PromotionRPC.Endpoints is required")
-	}
-	if len(c.NotificationRPC.Endpoints) == 0 {
-		return nil, errors.New("NotificationRPC.Endpoints is required")
 	}
 	if len(c.ReactionRPC.Endpoints) == 0 {
 		return nil, errors.New("ReactionRPC.Endpoints is required")
@@ -90,10 +85,6 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	promotionRPC, err := zrpc.NewClient(c.PromotionRPC)
 	if err != nil {
 		return nil, fmt.Errorf("promotion rpc client: %w", err)
-	}
-	notificationRPC, err := zrpc.NewClient(c.NotificationRPC)
-	if err != nil {
-		return nil, fmt.Errorf("notification rpc client: %w", err)
 	}
 	reactionRPC, err := zrpc.NewClient(c.ReactionRPC)
 	if err != nil {
@@ -125,7 +116,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	discovery := discoveryclient.NewDiscovery(discoveryRPC)
 	payment := paymentclient.NewPayment(paymentRPC)
 	tracking := trackingclient.NewTracking(trackingRPC)
-	statusCache := authn.NewStatusCache(statusTTL, func(ctx context.Context, subject, token string) (bool, error) {
+	statusCache := authn.NewStatusCacheWithOptions(authn.StatusCacheOptions{TTL: statusTTL, CheckTimeout: 500 * time.Millisecond, FailureBackoff: 250 * time.Millisecond}, func(ctx context.Context, subject, token string) (bool, error) {
 		reply, err := identity.Verify(rpcctx.WithBearer(ctx, token), &identityclient.VerifyRequest{})
 		if err != nil {
 			if status.Code(err) == codes.Unauthenticated {
@@ -137,17 +128,16 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	})
 
 	return &ServiceContext{
-		Config:       c,
-		Identity:     identity,
-		Task:         taskclient.NewTask(taskRPC),
-		Discovery:    discovery,
-		Payment:      payment,
-		Tracking:     tracking,
-		Promotion:    promotionclient.NewPromotion(promotionRPC),
-		Notification: notificationclient.NewNotification(notificationRPC),
-		Reaction:     reactionclient.NewReaction(reactionRPC),
-		Secret:       []byte(secret),
-		Status:       statusCache,
+		Config:    c,
+		Identity:  identity,
+		Task:      taskclient.NewTask(taskRPC),
+		Discovery: discovery,
+		Payment:   payment,
+		Tracking:  tracking,
+		Promotion: promotionclient.NewPromotion(promotionRPC),
+		Reaction:  reactionclient.NewReaction(reactionRPC),
+		Secret:    []byte(secret),
+		Status:    statusCache,
 	}, nil
 }
 
@@ -171,9 +161,6 @@ func (s *ServiceContext) Ready(ctx context.Context) error {
 	}
 	if _, err := s.Promotion.Health(ctx, &promotionclient.Empty{}); err != nil {
 		return fmt.Errorf("promotion rpc: %w", err)
-	}
-	if _, err := s.Notification.Health(ctx, &notificationclient.Empty{}); err != nil {
-		return fmt.Errorf("notification rpc: %w", err)
 	}
 	if _, err := s.Reaction.Health(ctx, &reactionclient.HealthReq{}); err != nil {
 		return fmt.Errorf("reaction rpc: %w", err)

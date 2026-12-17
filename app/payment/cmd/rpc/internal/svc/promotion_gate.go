@@ -68,21 +68,22 @@ func (g promotionCouponGate) quote(ctx context.Context, userID, claimID, taskID 
 	}, nil
 }
 
-func (g promotionCouponGate) MarkUsed(ctx context.Context, userID, claimID, taskID string, discountFen int64) error {
+func (g promotionCouponGate) MarkUsed(ctx context.Context, userID, claimID, taskID, paymentOrderID string, discountFen int64) error {
 	if g.promotion == nil {
 		return errors.New("promotion coupon gate is not configured")
 	}
 	_, err := g.promotion.MarkUsed(forwardRPC(ctx), &promotionclient.MarkUsedReq{
-		UserCouponId: claimID, TaskId: taskID, DiscountFen: discountFen,
+		UserCouponId: claimID, TaskId: taskID, PaymentOrderId: paymentOrderID, DiscountFen: discountFen,
 	})
 	return promotionError(err)
 }
 
-func (g promotionCouponGate) Release(ctx context.Context, claimID, taskID string) {
+func (g promotionCouponGate) Release(ctx context.Context, claimID, taskID string) error {
 	if g.promotion == nil {
-		return
+		return errors.New("promotion coupon gate is not configured")
 	}
-	_, _ = g.promotion.Release(forwardRPC(ctx), &promotionclient.ReleaseCouponReq{UserCouponId: claimID, TaskId: taskID})
+	_, err := g.promotion.Release(forwardRPC(ctx), &promotionclient.ReleaseCouponReq{UserCouponId: claimID, TaskId: taskID})
+	return promotionError(err)
 }
 
 func forwardRPC(ctx context.Context) context.Context {

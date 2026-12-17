@@ -14,6 +14,10 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// 【点赞链路 2/5 · 网关】
+// 一个接口两条路：target_type = MERCHANT 的赞走 discovery 服务（按月热度榜，另一套模型），
+// 其余目标（RIDER_REVIEW 这类）走 reaction 服务，分流只依据请求体里的 target_type。
+// 网关不碰 Redis、不判重：幂等和计数全在下一站，它只负责把 gRPC 错误翻成 HTTP。
 func SetReaction(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request struct {

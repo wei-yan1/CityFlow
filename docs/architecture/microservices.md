@@ -6,7 +6,7 @@
 
 CityFlow 是基于 go-zero 的单仓库多服务系统。微服务不是等流量变大后的可选项，而是项目明确的建设目标：每个服务独立进程、独立配置、独立数据库账号、独立迁移和独立健康检查；服务之间只通过 zRPC、事件和稳定契约交互。
 
-当前九个 go-zero 进程已接管全部业务 API、页面与静态资源，旧 Gin 入口已删除。Gateway 是唯一公开入口（REST/WSS），其余八个为内部 zRPC 服务。Gateway 内嵌提供 `web/`，浏览器不直接访问任何内部端口。
+当前八个 go-zero 进程已接管全部业务 API、页面与静态资源，旧 Gin 入口已删除。Gateway 是唯一公开入口（REST/WSS），其余七个为内部 zRPC 服务。Gateway 内嵌提供 `web/`，浏览器不直接访问任何内部端口。
 
 go-zero 负责运行框架：REST 使用 go-zero REST，服务间同步调用使用 zRPC，HTTP 契约由 `.api` 描述，RPC 契约由 `.proto` 描述。框架不替代领域建模、数据所有权、事务边界和容量验证。
 
@@ -22,9 +22,8 @@ go-zero 负责运行框架：REST 使用 go-zero REST，服务间同步调用使
 | Payment | `8094` | 支付单、渠道回调、退款、对账、骑手结算 |
 | Promotion | `8098` | 优惠券模板、领取、锁定、核销、退还 |
 | Tracking | `8095` / WSS `8093` | 骑手位置、轨迹、GEO、WebSocket 推送 |
-| Notification | `8099` | 站内消息、未读数、模板、投递记录，消费任务创建/完成/取消事件 |
 
-`reaction` 是独立服务，统一拥有点赞/收藏状态与计数：Redis 记用户集合和绝对计数，每 20 秒批量发 `like.record.topic`，Discovery/Task 消费后更新各自 `like_count` 投影。评论区仍按正文对象归属，不单独建评论服务。`common` 也不是微服务，它是公共库，只放技术能力与稳定 API 契约。
+`reaction` 是独立服务，统一拥有点赞/收藏状态与计数：Redis 记用户集合和绝对计数，每 20 秒批量发 `like.record.topic`，Discovery/Task 消费后更新各自 `like_count` 投影。评论区仍按正文对象归属，不单独建评论服务。`common` 也不是微服务，它是公共库，只放技术能力与稳定 API 契约。站内收件箱不是独立服务：它作为 `inbox` 模块随 Task 部署，共用 `cityflow_task`，消费 `task.inbox` 队列。
 
 ## 服务调用关系
 
@@ -38,11 +37,10 @@ flowchart LR
     Gateway --> Payment
     Gateway --> Promotion
     Gateway --> Tracking
-    Gateway --> Notification
 
     Task -->|outbox: task.created/completed/cancelled| MQ[(RabbitMQ)]
     MQ --> Payment
-    MQ --> Notification
+    MQ -->|task.inbox| Task
     Payment -->|支付结果事件| MQ
     Reaction -->|outbox: like.record.topic| MQ
     MQ --> Discovery
@@ -67,11 +65,10 @@ flowchart LR
 | Identity | `users`、`password_reset_tokens`、`rider_registrations`、`identity_outbox` |
 | Discovery | `merchant_profiles`、`merchant_media`、`trusted_places`、`place_reviews`、`place_review_comments` |
 | Reaction | 无 MySQL；Redis 点赞集合、计数 ZSET、用户索引与待投影队列 |
-| Task | `tasks`、`task_events`、`task_incidents`、`rider_profiles`、`rider_feedback`、`rider_feedback_comments`、`task_outbox` |
+| Task | `tasks`、`task_events`、`task_incidents`、`rider_profiles`、`rider_feedback`、`rider_feedback_comments`、`task_outbox`、`task_notifications` |
 | Payment | `payment_orders`、`payment_notifies`、`payment_inbox`、`rider_settlements`、`rider_payout_accounts` |
 | Promotion | `coupons`、`coupon_claims` |
 | Tracking | `rider_track_points`；Redis 位置快照、GEO、待归档轨迹 ZSET、归档游标 |
-| Notification | `notifications`、`notification_templates`、投递/未读状态 |
 
 各服务只写自己的表，不跨库事务、不建跨服务外键、不做跨服务 `ON DELETE CASCADE`。`schema_migrations`、outbox/inbox/audit 表是基础设施表。
 
@@ -84,7 +81,6 @@ flowchart LR
 | `cityflow_task` | `task_dev` |
 | `cityflow_payment` | `payment_dev` |
 | `cityflow_promotion` | `promotion_dev` |
-| `cityflow_notification` | `notification_dev` |
 | `cityflow_tracking` | `tracking_dev` |
 
 账号权限由 MySQL 限制，例如 `identity_dev` 不能访问 `cityflow_task`。本地 DSN 默认指向 `127.0.0.1:3307`；初始化脚本 `scripts/db/init-service-databases.ps1` 创建全部库、账号和权限，然后由各服务 `MigrateService` 应用自己的迁移。
@@ -135,8 +131,8 @@ Gateway 的 `StatusCache` TTL 默认 5 秒，只缓存 active/inactive，不缓�
 
 | 生产者 | 事件 | 消费者与用途 |
 |---|---|---|
-| Task | `task.created.v1` | Notification 生成“任务已创建，请完成支付”站内消息 |
-| Task | `task.completed.v1` / `task.cancelled.v1` | Payment 结算/退款；Notification 生成任务终态消息 |
+| Task | `task.created.v1` | Task 自己的 `task.inbox` 消费者生成“任务已创建，请完成支付”站内消息 |
+| Task | `task.completed.v1` / `task.cancelled.v1` | Payment 结算/退款；Task 的 `task.inbox` 消费者生成任务终态消息 |
 | Payment | 支付结果 | Task 通过同步支付闸门读取；不维护第二份履约状态 |
 | Identity | `rider.approved` | Task 建立骑手履约资料 |
 | Tracking | `rider.track.batch.v1` | Tracking 自身的 MySQL 归档消费者；提交成功后删除 Redis 待归档成员 |
@@ -159,7 +155,7 @@ Gateway 只做：
 - 显式 REST 路由和显式 WSS 路由；WSS 反代到 Tracking `8093`，不套 REST 短超时。
 - 内嵌 `web/` 页面与静态资源；非 API 页面由 Gateway 提供，未匹配 `/api` 直接 404。
 
-Gateway 不连接任何领域数据库，只持有下游 zRPC client、WSS 地址、JWT secret 和短 TTL `StatusCache`。浏览器不直接访问 `8090/8091/8092/8093/8094/8095/8097/8098/8099`。
+Gateway 不连接任何领域数据库，只持有下游 zRPC client、WSS 地址、JWT secret 和短 TTL `StatusCache`。浏览器不直接访问 `8090/8091/8092/8093/8094/8095/8097/8098`。
 
 WSS 握手使用 `Sec-WebSocket-Protocol: cityflow, bearer.<JWT>`；Gateway 重写为内部路径后反代到 Tracking。Tracking 本地验签、通过 Identity 校验账号 active，再调用 Task `CanTrack` 校验任务归属后订阅骑手。
 
@@ -193,13 +189,13 @@ web/
 .\scripts\microservices\stop-local.ps1
 ```
 
-启动顺序：Identity → Task → Discovery → Reaction → Promotion → Payment → Notification → Tracking → Gateway。脚本等待八个 zRPC 端口和 WSS `8093` 全部监听，再启动 Gateway；Gateway `/readyz` 检查下游健康后绑定 `8087`。
+启动顺序：Identity → Task → Discovery → Reaction → Promotion → Payment → Tracking → Gateway。MQ 拓扑在服务启动前由 `tools/mqtopology` 预建，Task relay 发布前会等待拓扑就绪。脚本等待七个 zRPC 端口和 WSS `8093` 全部监听，再启动 Gateway；Gateway `/readyz` 检查下游健康后绑定 `8087`。
 
-当前基线（2026-11-22）：
+当前基线（2026-12-04）：
 
-- 九个进程启动；`/healthz`、`/readyz` 返回 `200 {"status":"ok"}`。
+- 八个进程启动；`/healthz`、`/readyz` 返回 `200 {"status":"ok"}`。
 - 四角色登录成功；`/api/v1/auth/me`、优惠券、通知、任务路由经 Gateway 返回 200。
-- 通过 `POST /api/v1/tasks` 创建任务；Task outbox 写入 `task.created.v1`，Notification 生成 `TASK_CREATED` 站内消息。
+- 通过 `POST /api/v1/tasks` 创建任务；Task outbox 写入 `task.created.v1`，Task 的 `task.inbox` 消费者生成 `TASK_CREATED` 站内消息。
 - Payment 支付/结算/inbox 恢复 worker 正常启动；Promotion 迁移和优惠券种子正常。
 - `go test ./...`、`go vet ./...` 通过。
 
@@ -218,6 +214,7 @@ web/
 - 不把 `internal/application|domain|infrastructure` 当共享业务层；领域代码归服务。
 - 不让服务互查数据库、共享业务表或跨库 JOIN。
 - 保持 Reaction 为独立 Redis 服务，不并回 Gateway 或内容服务；商家点赞/热榜不进入通用 Reaction。
+- 不把站内收件箱拆回独立 Notification 服务；只有当退款到账、骑手结算、入驻审核等多领域都需要触达，或短信/邮件/推送需要各自限流重试时再拆。
 - 不把前端拆成多个独立进程。
 - 不用“目录分得多”冒充微服务；每个服务必须能独立启动、测试、迁移和部署。
 

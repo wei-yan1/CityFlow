@@ -924,23 +924,27 @@ type GenerateRedeemCodesResponse {
 
 
 
+// 站内收件箱。消息由 Task 的 inbox 模块拥有，接口不再暴露 user_id：
+// 调用者只看自己的邮箱。
 type Notification {
-	ID          string `json:"id"`
-	UserID      string `json:"user_id"`
-	Kind        string `json:"kind"`
-	Title       string `json:"title"`
-	Body        string `json:"body"`
-	TaskID      string `json:"task_id,optional"`
-	Read        bool   `json:"read"`
-	CreatedAtMs int64  `json:"created_at_ms"`
-	ReadAtMs    int64  `json:"read_at_ms,optional"`
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	Title        string `json:"title"`
+	Body         string `json:"body"`
+	TaskID       string `json:"task_id,optional"`
+	Read         bool   `json:"read"`
+	OccurredAtMs int64  `json:"occurred_at_ms"`
+	CreatedAtMs  int64  `json:"created_at_ms"`
+	ReadAtMs     int64  `json:"read_at_ms,optional"`
 }
 
+// 列表按 (occurred_at, id) 倒序游标分页：请求带 cursor、limit、unread 查询参数，
+// next_cursor 为空表示最后一页。
 type NotificationListResponse {
 	Notifications []Notification `json:"notifications"`
 	Unread        int32          `json:"unread"`
 	Limit         int32          `json:"limit"`
-	Offset        int32          `json:"offset"`
+	NextCursor    string         `json:"next_cursor,optional"`
 }
 
 type NotificationUnreadResponse {
@@ -953,7 +957,8 @@ type MarkNotificationsReadRequest {
 }
 
 type MarkNotificationsReadResponse {
-	Unread int32 `json:"unread"`
+	Updated int32 `json:"updated"`
+	Unread  int32 `json:"unread"`
 }
 
 service gateway-api {
@@ -1028,12 +1033,16 @@ service gateway-api {
 	@handler ListTasks
 	get /api/v1/tasks (Empty) returns (TaskListResponse)
 
+	// 收件箱的查询参数由 handler 直接读取：cursor（上一页 next_cursor）、
+	// limit（1-100，默认 20）、unread=true 只看未读。路由声明保持 Empty，
+	// 因为响应体是 Task 侧序列化的 JSON，Gateway 不再改写字段。
 	@handler ListNotifications
 	get /api/v1/notifications (Empty) returns (NotificationListResponse)
 
 	@handler UnreadNotifications
 	get /api/v1/notifications/unread (Empty) returns (NotificationUnreadResponse)
 
+	// body 支持 {"ids":[...]} 或 {"all":true}；返回更新条数和最新未读数。
 	@handler MarkNotificationsRead
 	post /api/v1/notifications/read (MarkNotificationsReadRequest) returns (MarkNotificationsReadResponse)
 

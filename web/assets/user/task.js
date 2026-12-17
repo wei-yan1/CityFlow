@@ -217,7 +217,9 @@
         host.innerHTML = '<p class="muted">暂无支付记录。</p>';
         return;
       }
-      const statusText = ({ PENDING: '等待支付', PAID: '已支付', REFUND_PENDING: '退款处理中', REFUND_FAILED: '退款失败', REFUNDED: '已退款', CLOSED: '支付已关闭', FAILED: '支付失败' })[payment.status] || '未知';
+      const statusText = payment.status === 'PENDING' && task.status !== 'OPEN'
+        ? '支付已停止'
+        : ({ PENDING: '等待支付', PAID: '已支付', REFUND_PENDING: '退款处理中', REFUND_FAILED: '退款失败', REFUNDED: '已退款', CLOSED: '支付已关闭', FAILED: '支付失败' })[payment.status] || '未知';
       const settlementText = settlement ? ({ PENDING: '待结算给骑手', PAID: '已结算给骑手', PROCESSING: '结算处理中', UNKNOWN: '结算状态待核对', FAILED: '结算失败' })[settlement.status] || '未知' : '任务完成后生成';
       const original = Number(payment.original_amount_fen || task.quoted_amount_fen || payment.amount_fen || 0);
       const discount = Number(payment.discount_fen || 0);
@@ -228,7 +230,7 @@
         <div class="payment-summary-row"><span>支付渠道</span><span>${esc(({ MOCK: '平台支付', ALIPAY: '支付宝', WECHAT: '微信支付' })[payment.provider] || payment.provider)}</span></div>
         <div class="payment-summary-row"><span>支付状态</span><span class="payment-state">${esc(statusText)}</span></div>
         <div class="payment-summary-row"><span>骑手结算</span><span>${esc(settlementText)}${settlement ? ` · ${esc(money(settlement.amount_fen))}` : ''}</span></div>
-        ${payment.pay_url ? `<div class="payment-action"><a class="button primary" href="${esc(payment.pay_url)}" target="_blank" rel="noopener noreferrer">继续支付</a></div>` : ''}`;
+        ${payment.pay_url && payment.status === 'PENDING' && task.status === 'OPEN' ? `<div class="payment-action"><a class="button primary" href="${esc(payment.pay_url)}" target="_blank" rel="noopener noreferrer">继续支付</a></div>` : ''}`;
     } catch (error) { host.innerHTML = '<p class="muted">支付状态加载失败，请稍后重试。</p>'; }
   }
 
@@ -342,7 +344,7 @@
   try {
     mapReady = await window.CityFlowMapReady;
     if (mapReady) {
-      mapReady.selectTask(task.id, task);
+      mapReady.selectTask(task.id, task, { isolate: true });
       let attempts = 0;
       const planTimer = setInterval(() => {
         attempts++;

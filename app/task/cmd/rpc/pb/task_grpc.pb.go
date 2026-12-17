@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.6.2
 // - protoc             v5.27.4
-// source: task.proto
+// source: app/task/cmd/rpc/task.proto
 
 package task
 
@@ -55,6 +55,9 @@ const (
 	Task_ArchiveRider_FullMethodName           = "/task.Task/ArchiveRider"
 	Task_ListRiderReports_FullMethodName       = "/task.Task/ListRiderReports"
 	Task_ResolveRiderReport_FullMethodName     = "/task.Task/ResolveRiderReport"
+	Task_ListNotifications_FullMethodName      = "/task.Task/ListNotifications"
+	Task_UnreadNotifications_FullMethodName    = "/task.Task/UnreadNotifications"
+	Task_MarkNotificationsRead_FullMethodName  = "/task.Task/MarkNotificationsRead"
 	Task_GetTaskInternal_FullMethodName        = "/task.Task/GetTaskInternal"
 	Task_ListTasksInternal_FullMethodName      = "/task.Task/ListTasksInternal"
 	Task_GetRiderByUser_FullMethodName         = "/task.Task/GetRiderByUser"
@@ -102,6 +105,11 @@ type TaskClient interface {
 	ArchiveRider(ctx context.Context, in *IdRequest, opts ...grpc.CallOption) (*JsonReply, error)
 	ListRiderReports(ctx context.Context, in *ListQuery, opts ...grpc.CallOption) (*JsonReply, error)
 	ResolveRiderReport(ctx context.Context, in *IdBody, opts ...grpc.CallOption) (*JsonReply, error)
+	// In-app inbox. The caller is always the authenticated user; these RPCs do
+	// not take a user id so a client cannot read someone else's mailbox.
+	ListNotifications(ctx context.Context, in *JsonBody, opts ...grpc.CallOption) (*JsonReply, error)
+	UnreadNotifications(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error)
+	MarkNotificationsRead(ctx context.Context, in *JsonBody, opts ...grpc.CallOption) (*JsonReply, error)
 	GetTaskInternal(ctx context.Context, in *IdRequest, opts ...grpc.CallOption) (*JsonReply, error)
 	ListTasksInternal(ctx context.Context, in *ListQuery, opts ...grpc.CallOption) (*JsonReply, error)
 	GetRiderByUser(ctx context.Context, in *IdRequest, opts ...grpc.CallOption) (*JsonReply, error)
@@ -477,6 +485,36 @@ func (c *taskClient) ResolveRiderReport(ctx context.Context, in *IdBody, opts ..
 	return out, nil
 }
 
+func (c *taskClient) ListNotifications(ctx context.Context, in *JsonBody, opts ...grpc.CallOption) (*JsonReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JsonReply)
+	err := c.cc.Invoke(ctx, Task_ListNotifications_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskClient) UnreadNotifications(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JsonReply)
+	err := c.cc.Invoke(ctx, Task_UnreadNotifications_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *taskClient) MarkNotificationsRead(ctx context.Context, in *JsonBody, opts ...grpc.CallOption) (*JsonReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(JsonReply)
+	err := c.cc.Invoke(ctx, Task_MarkNotificationsRead_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *taskClient) GetTaskInternal(ctx context.Context, in *IdRequest, opts ...grpc.CallOption) (*JsonReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(JsonReply)
@@ -567,6 +605,11 @@ type TaskServer interface {
 	ArchiveRider(context.Context, *IdRequest) (*JsonReply, error)
 	ListRiderReports(context.Context, *ListQuery) (*JsonReply, error)
 	ResolveRiderReport(context.Context, *IdBody) (*JsonReply, error)
+	// In-app inbox. The caller is always the authenticated user; these RPCs do
+	// not take a user id so a client cannot read someone else's mailbox.
+	ListNotifications(context.Context, *JsonBody) (*JsonReply, error)
+	UnreadNotifications(context.Context, *Empty) (*JsonReply, error)
+	MarkNotificationsRead(context.Context, *JsonBody) (*JsonReply, error)
 	GetTaskInternal(context.Context, *IdRequest) (*JsonReply, error)
 	ListTasksInternal(context.Context, *ListQuery) (*JsonReply, error)
 	GetRiderByUser(context.Context, *IdRequest) (*JsonReply, error)
@@ -689,6 +732,15 @@ func (UnimplementedTaskServer) ListRiderReports(context.Context, *ListQuery) (*J
 }
 func (UnimplementedTaskServer) ResolveRiderReport(context.Context, *IdBody) (*JsonReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveRiderReport not implemented")
+}
+func (UnimplementedTaskServer) ListNotifications(context.Context, *JsonBody) (*JsonReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListNotifications not implemented")
+}
+func (UnimplementedTaskServer) UnreadNotifications(context.Context, *Empty) (*JsonReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method UnreadNotifications not implemented")
+}
+func (UnimplementedTaskServer) MarkNotificationsRead(context.Context, *JsonBody) (*JsonReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method MarkNotificationsRead not implemented")
 }
 func (UnimplementedTaskServer) GetTaskInternal(context.Context, *IdRequest) (*JsonReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetTaskInternal not implemented")
@@ -1374,6 +1426,60 @@ func _Task_ResolveRiderReport_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Task_ListNotifications_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JsonBody)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServer).ListNotifications(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Task_ListNotifications_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServer).ListNotifications(ctx, req.(*JsonBody))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Task_UnreadNotifications_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServer).UnreadNotifications(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Task_UnreadNotifications_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServer).UnreadNotifications(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Task_MarkNotificationsRead_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(JsonBody)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TaskServer).MarkNotificationsRead(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Task_MarkNotificationsRead_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TaskServer).MarkNotificationsRead(ctx, req.(*JsonBody))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Task_GetTaskInternal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(IdRequest)
 	if err := dec(in); err != nil {
@@ -1616,6 +1722,18 @@ var Task_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Task_ResolveRiderReport_Handler,
 		},
 		{
+			MethodName: "ListNotifications",
+			Handler:    _Task_ListNotifications_Handler,
+		},
+		{
+			MethodName: "UnreadNotifications",
+			Handler:    _Task_UnreadNotifications_Handler,
+		},
+		{
+			MethodName: "MarkNotificationsRead",
+			Handler:    _Task_MarkNotificationsRead_Handler,
+		},
+		{
 			MethodName: "GetTaskInternal",
 			Handler:    _Task_GetTaskInternal_Handler,
 		},
@@ -1637,5 +1755,5 @@ var Task_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "task.proto",
+	Metadata: "app/task/cmd/rpc/task.proto",
 }

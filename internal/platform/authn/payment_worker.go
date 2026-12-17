@@ -23,10 +23,17 @@ func IsPaymentWorker(ctx context.Context) bool {
 }
 
 // PaymentWorkerAuth preserves normal user authentication on all other calls.
-func PaymentWorkerAuth(secret []byte, method string, next grpc.UnaryServerInterceptor) grpc.UnaryServerInterceptor {
+// The worker token is scoped to read-only Task inspection and the single
+// Promotion Release compensation method. Payment may never claim or mutate a
+// task through this identity, and every other RPC still requires user auth.
+func PaymentWorkerAuth(secret []byte, next grpc.UnaryServerInterceptor, methods ...string) grpc.UnaryServerInterceptor {
 	expected := []byte(PaymentWorkerToken(secret))
+	allowed := make(map[string]struct{}, len(methods))
+	for _, method := range methods {
+		allowed[method] = struct{}{}
+	}
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		if info.FullMethod == method {
+		if _, ok := allowed[info.FullMethod]; ok {
 			if token, ok := BearerFromMetadata(ctx); ok && hmac.Equal([]byte(token), expected) {
 				return handler(context.WithValue(ctx, paymentWorkerKey{}, true), req)
 			}

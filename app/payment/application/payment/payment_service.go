@@ -3,12 +3,15 @@ package paymentservice
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"cityflow/app/payment/domain/payment"
 	"cityflow/app/payment/repository"
 	"cityflow/internal/common/domain"
+	"cityflow/internal/platform/lock"
 )
 
 // TaskReadLister is the Task fact Payment needs to price a charge and reconcile
@@ -31,9 +34,22 @@ type PaymentService struct {
 	allowMockPay bool
 	maxAttempts  int
 	now          func() time.Time
+	// jobOwner 标识本次进程实例，对账扫描的租约锁用它判断“这行租约是不是我”。
+	jobOwner string
+	// reconcileMu 挡住同一进程内的重复触发，避免自己给自己续期后并发执行。
+	reconcileMu sync.Mutex
+	// locker 是创建支付单的按 (payer, task) 粒度互斥锁。为 nil 时完全依赖唯一索引。
+	locker   lock.Locker
+	lockTTL  time.Duration
+	lockWait time.Duration
 
 	lastInboxPurge time.Time
 }
+
+const (
+	defaultCreateLockTTL  = 3 * time.Second
+	defaultCreateLockWait = 100 * time.Millisecond
+)
 
 const (
 	inboxPurgeEvery = 5 * time.Minute
@@ -63,8 +79,10 @@ type CouponQuote struct {
 type CouponGate interface {
 	QuoteForTask(context.Context, string, string, string) (*CouponQuote, error)
 	LockForTask(context.Context, string, string, string) (*CouponQuote, error)
-	MarkUsed(context.Context, string, string, string, int64) error
-	Release(context.Context, string, string)
+	MarkUsed(context.Context, string, string, string, string, int64) error
+	// Release is idempotent. Promotion owns the claim row and clears its own
+	// task/payment/used fields; Payment only supplies the business keys.
+	Release(context.Context, string, string) error
 }
 
 func NewPaymentService(orders repository.PaymentRepository, tasks TaskReadLister, gateways []payment.Gateway, provider string) *PaymentService {
@@ -80,8 +98,23 @@ func NewPaymentService(orders repository.PaymentRepository, tasks TaskReadLister
 	return &PaymentService{
 		orders: orders, tasks: tasks, gateways: registry, provider: strings.ToUpper(provider),
 		feeBPS: 0, expiry: 30 * time.Minute, allowMockPay: true, maxAttempts: 8,
-		now: func() time.Time { return time.Now().UTC() },
+		now:      func() time.Time { return time.Now().UTC() },
+		jobOwner: fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()),
+		lockTTL:  defaultCreateLockTTL, lockWait: defaultCreateLockWait,
 	}
+}
+
+// WithLock 为创建支付单装上按 (payer, task) 粒度的互斥锁。
+// locker 为 nil 时保持原有行为：完全依赖 active_task_id 唯一索引。
+func (s *PaymentService) WithLock(locker lock.Locker, ttl, wait time.Duration) *PaymentService {
+	s.locker = locker
+	if ttl > 0 {
+		s.lockTTL = ttl
+	}
+	if wait >= 0 {
+		s.lockWait = wait
+	}
+	return s
 }
 
 func (s *PaymentService) WithExpiry(expiry time.Duration) *PaymentService {

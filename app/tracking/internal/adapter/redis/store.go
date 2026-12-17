@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -317,6 +318,21 @@ func (r *Store) AcquireArchiverLock(ctx context.Context, ttl time.Duration) (str
 	return token, true, nil
 }
 
+// RenewArchiverLock 给仍然属于自己的锁续期。
+// 归档一轮可能遍历几十个骑手，锁 TTL 到期而任务还没结束是常态，
+// 没有续期的话第二个实例会进来同时推进 cursor。
+func (r *Store) RenewArchiverLock(ctx context.Context, token string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		ttl = 30 * time.Second
+	}
+	renewed, err := renewTokenLock.Run(ctx, r.Client(),
+		[]string{trackArchiverLockKey}, token, ttl.Milliseconds()).Int()
+	if err != nil {
+		return false, fmt.Errorf("renew archiver lock: %w", err)
+	}
+	return renewed == 1, nil
+}
+
 func (r *Store) ReleaseArchiverLock(ctx context.Context, token string) error {
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
@@ -341,6 +357,13 @@ return removed
 var releaseTokenLock = redis.NewScript(`
 if redis.call('GET',KEYS[1])==ARGV[1] then
  return redis.call('DEL',KEYS[1])
+end
+return 0
+`)
+
+var renewTokenLock = redis.NewScript(`
+if redis.call('GET',KEYS[1])==ARGV[1] then
+ return redis.call('PEXPIRE',KEYS[1],ARGV[2])
 end
 return 0
 `)

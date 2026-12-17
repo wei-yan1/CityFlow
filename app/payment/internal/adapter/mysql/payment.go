@@ -172,19 +172,56 @@ func (s *Store) CreatePaymentOrder(ctx context.Context, order payment.PaymentOrd
 		}
 		if err := tx.Create(&record).Error; err != nil {
 			if errors.Is(err, gorm.ErrDuplicatedKey) {
-				return fmt.Errorf("%w: payment order already exists", domain.ErrConflict)
+				return errPaymentDuplicate
 			}
 			return fmt.Errorf("insert payment order: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errPaymentDuplicate) {
+			// 并发请求都通过了前面的两次查询，唯一索引挡下了第二行。
+			// 幂等的语义是“返回同一结果”，不是“报冲突”，所以这里回读赢家。
+			if current, ok := s.lookupRaceWinner(ctx, order); ok {
+				return current, nil
+			}
+			return nil, fmt.Errorf("%w: payment order already exists", domain.ErrConflict)
+		}
 		return nil, err
 	}
 	if existing != nil {
 		return existing, nil
 	}
 	return s.PaymentOrder(ctx, order.ID)
+}
+
+// errPaymentDuplicate 标记唯一键冲突，交由事务外回读处理。
+var errPaymentDuplicate = errors.New("payment order duplicate")
+
+// lookupRaceWinner 在唯一键冲突后回读并发赢家写下的订单。
+// 先按 (payer_id, idempotency_key) 找，再按 task 的活跃单找；只有请求语义完全一致
+// 才返回，否则保留冲突，避免把别人的支付单当作自己的结果返回给调用方。
+func (s *Store) lookupRaceWinner(ctx context.Context, order payment.PaymentOrder) (*payment.PaymentOrder, bool) {
+	var byKey paymentOrderRecord
+	if err := s.db.ORM.WithContext(ctx).
+		Where("payer_id = ? AND idempotency_key = ?", order.PayerID, order.IdempotencyKey).
+		Limit(1).Find(&byKey).Error; err == nil && byKey.ID != "" {
+		current := toPaymentOrder(byKey)
+		if payment.SamePaymentRequest(*current, order) {
+			return current, true
+		}
+		return nil, false
+	}
+	var byTask paymentOrderRecord
+	if err := s.db.ORM.WithContext(ctx).
+		Where("task_id = ? AND status = ?", order.TaskID, payment.PaymentPending).
+		Limit(1).Find(&byTask).Error; err == nil && byTask.ID != "" {
+		current := toPaymentOrder(byTask)
+		if payment.SamePaymentRequest(*current, order) {
+			return current, true
+		}
+	}
+	return nil, false
 }
 
 func (s *Store) PaymentOrder(ctx context.Context, id string) (*payment.PaymentOrder, error) {
@@ -261,6 +298,99 @@ func (s *Store) MarkPaymentPaid(ctx context.Context, id, tradeID string, paidAt 
 		return nil, fmt.Errorf("%w: payment already settled by another trade", domain.ErrConflict)
 	}
 	return nil, fmt.Errorf("%w: payment cannot be paid from %s", domain.ErrConflict, current.Status)
+}
+
+// MarkPaymentPaidAfterClose 处理“本地已关单、渠道却扣款成功”的竞态。
+//
+// 订单被关闭意味着券已经释放、任务可能已经取消，此时不能回到 PAID 交付服务，
+// 只能把钱退回：这里落一个 REFUND_PENDING 事实，真正的退款请求由调用方发起。
+func (s *Store) MarkPaymentPaidAfterClose(ctx context.Context, id, tradeID, reason string, paidAt time.Time) (*payment.PaymentOrder, error) {
+	result := s.db.ORM.WithContext(ctx).Model(&paymentOrderRecord{}).
+		Where("id = ? AND status = ?", id, payment.PaymentClosed).
+		Updates(map[string]any{
+			"status": payment.PaymentRefundPending, "provider_trade_id": tradeID,
+			"paid_at": paidAt, "refund_reason": reason, "fail_reason": nil,
+			"updated_at": time.Now().UTC(),
+		})
+	if result.Error != nil {
+		return nil, fmt.Errorf("mark late payment for refund: %w", result.Error)
+	}
+	if result.RowsAffected == 1 {
+		return s.PaymentOrder(ctx, id)
+	}
+	current, err := s.PaymentOrder(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if current.Status == payment.PaymentRefundPending || current.Status == payment.PaymentRefunded {
+		return current, nil
+	}
+	return nil, fmt.Errorf("%w: payment cannot move to REFUND_PENDING from %s", domain.ErrConflict, current.Status)
+}
+
+// ClosedPayments 返回最近关闭的订单，供补扫“关单之后渠道才扣款”的竞态。
+// 只覆盖最近一个窗口：更早的关单已经经过多次对账，再扫也查不出新事实。
+func (s *Store) ClosedPayments(ctx context.Context, updatedAfter time.Time, limit int) ([]*payment.PaymentOrder, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 10
+	}
+	var records []paymentOrderRecord
+	if err := s.db.ORM.WithContext(ctx).
+		Where("status = ? AND updated_at >= ?", payment.PaymentClosed, updatedAfter).
+		Order("updated_at DESC").Order("id").Limit(limit).Find(&records).Error; err != nil {
+		return nil, fmt.Errorf("list closed payments: %w", err)
+	}
+	result := make([]*payment.PaymentOrder, 0, len(records))
+	for _, record := range records {
+		result = append(result, toPaymentOrder(record))
+	}
+	return result, nil
+}
+
+// TryAcquireJobLock 用一行租约记录实现“同一时刻只有一个实例执行”。
+//
+// 顺序是“先清过期 → 再插入 → 最后看是否是自己”，而不是一条 ON DUPLICATE KEY：
+// MySQL 在 ON DUPLICATE 里按顺序求值，前一个赋值会污染后面条件里的列值，
+// 很容易写出“过期了也抢不到”或者“永不过期”的锁。
+func (s *Store) TryAcquireJobLock(ctx context.Context, job, owner string, ttl time.Duration) (bool, error) {
+	if ttl <= 0 {
+		ttl = time.Minute
+	}
+	now := time.Now().UTC()
+	until := now.Add(ttl)
+	if err := s.db.ORM.WithContext(ctx).Exec(
+		"DELETE FROM service_job_locks WHERE job_name = ? AND locked_until <= ?", job, now,
+	).Error; err != nil {
+		return false, fmt.Errorf("clear expired job lock %s: %w", job, err)
+	}
+	insert := s.db.ORM.WithContext(ctx).Exec(
+		"INSERT IGNORE INTO service_job_locks (job_name, owner, locked_until, updated_at) VALUES (?, ?, ?, ?)",
+		job, owner, until, now,
+	)
+	if insert.Error != nil {
+		return false, fmt.Errorf("acquire job lock %s: %w", job, insert.Error)
+	}
+	if insert.RowsAffected == 1 {
+		return true, nil
+	}
+	// 行已存在：如果持有者就是自己，续期后继续执行。
+	renew := s.db.ORM.WithContext(ctx).Exec(
+		"UPDATE service_job_locks SET locked_until = ?, updated_at = ? WHERE job_name = ? AND owner = ?",
+		until, now, job, owner,
+	)
+	if renew.Error != nil {
+		return false, fmt.Errorf("renew job lock %s: %w", job, renew.Error)
+	}
+	return renew.RowsAffected == 1, nil
+}
+
+func (s *Store) ReleaseJobLock(ctx context.Context, job, owner string) error {
+	if err := s.db.ORM.WithContext(ctx).Exec(
+		"DELETE FROM service_job_locks WHERE job_name = ? AND owner = ?", job, owner,
+	).Error; err != nil {
+		return fmt.Errorf("release job lock %s: %w", job, err)
+	}
+	return nil
 }
 
 func (s *Store) MarkPaymentFailed(ctx context.Context, id, reason string) (*payment.PaymentOrder, error) {
@@ -419,6 +549,34 @@ func (s *Store) RefundFailedPayments(ctx context.Context, updatedBefore time.Tim
 		result = append(result, toPaymentOrder(record))
 	}
 	return result, nil
+}
+
+func (s *Store) CouponReleaseCandidates(ctx context.Context, limit int) ([]*payment.PaymentOrder, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	var records []paymentOrderRecord
+	if err := s.db.ORM.WithContext(ctx).
+		Where("coupon_claim_id IS NOT NULL AND coupon_claim_id <> '' AND status IN ?",
+			[]string{payment.PaymentClosed, payment.PaymentRefunded, payment.PaymentFailed}).
+		Order("updated_at ASC").Order("id").Limit(limit).Find(&records).Error; err != nil {
+		return nil, fmt.Errorf("list coupon release candidates: %w", err)
+	}
+	result := make([]*payment.PaymentOrder, 0, len(records))
+	for _, record := range records {
+		result = append(result, toPaymentOrder(record))
+	}
+	return result, nil
+}
+
+func (s *Store) ClearCouponClaim(ctx context.Context, id string) error {
+	result := s.db.ORM.WithContext(ctx).Model(&paymentOrderRecord{}).
+		Where("id = ?", id).Update("coupon_claim_id", nil)
+	if result.Error != nil {
+		return fmt.Errorf("clear coupon claim: %w", result.Error)
+	}
+	_, err := s.PaymentOrder(ctx, id)
+	return err
 }
 
 func (s *Store) NotePaymentNotify(ctx context.Context, id string, at time.Time) error {

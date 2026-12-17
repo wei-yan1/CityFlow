@@ -50,7 +50,6 @@ $services = @(
   @{ Key = 'DISCOVERY_DATABASE_DSN';    Db = 'cityflow_discovery' },
   @{ Key = 'PAYMENT_DATABASE_DSN';      Db = 'cityflow_payment' },
   @{ Key = 'PROMOTION_DATABASE_DSN';    Db = 'cityflow_promotion' },
-  @{ Key = 'NOTIFICATION_DATABASE_DSN'; Db = 'cityflow_notification' },
   @{ Key = 'TRACKING_DATABASE_DSN';     Db = 'cityflow_tracking' }
 )
 

@@ -75,6 +75,10 @@ func (q *fakeTrackQueue) AcquireArchiverLock(context.Context, time.Duration) (st
 	return "token", true, nil
 }
 
+func (q *fakeTrackQueue) RenewArchiverLock(context.Context, string, time.Duration) (bool, error) {
+	return q.lock, nil
+}
+
 func (q *fakeTrackQueue) ReleaseArchiverLock(context.Context, string) error {
 	return nil
 }

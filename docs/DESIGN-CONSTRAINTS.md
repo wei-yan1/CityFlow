@@ -17,7 +17,7 @@
 - `gateway.api` 是 Gateway 的 HTTP 契约来源，各服务 `cmd/rpc/*.proto` 是 RPC 契约来源；契约变更必须同步文档和前端调用。
 - Gateway 当前由 `routes.go` 手工维护路由表，并与 `gateway.api` 镜像；新增/删除路由必须同时改两处，并执行 `goctl api validate`。不要只改其中一处。
 - Handler 只负责解析请求、调用服务和写响应；业务规则放在该服务 `application/`，数据库/缓存实现放在该服务 `internal/adapter/`，不要反过来。
-- 目录调整按 `docs/architecture/project-layout.md` 的十服务结构走：服务私有代码放 `app/<service>/`，多服务共享技术组件放 `internal/platform/`，稳定契约与通用值对象放 `internal/common/`。`reaction` 是独立服务（`app/reaction`，端口 `8097`），拥有点赞状态与批量投影；内容服务只消费 `like_count`。不要在 `app/` 下恢复已删除的旧单体入口、旧 `cmd` 或旧 `internal/application|domain|infrastructure` 分层。
+- 目录调整按 `docs/architecture/project-layout.md` 的九服务结构走：服务私有代码放 `app/<service>/`，多服务共享技术组件放 `internal/platform/`，稳定契约与通用值对象放 `internal/common/`。`reaction` 是独立服务（`app/reaction`，端口 `8097`），拥有点赞状态与批量投影；内容服务只消费 `like_count`。不要在 `app/` 下恢复已删除的旧单体入口、旧 `cmd` 或旧 `internal/application|domain|infrastructure` 分层。
 
 ## 10. 容量与代码质量硬约束
 

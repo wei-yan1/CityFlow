@@ -55,6 +55,11 @@ func main() {
 	defer streamSrv.Close()
 
 	archiveCtx, archiveCancel := context.WithCancel(context.Background())
+	go func() {
+		if err := authn.RunStatusInvalidations(archiveCtx, ctx.Status, c.RabbitMQURL); err != nil && archiveCtx.Err() == nil {
+			logx.Errorf("tracking auth invalidation consumer: %v", err)
+		}
+	}()
 	ctx.StartTrackArchive(archiveCtx)
 	defer archiveCancel()
 

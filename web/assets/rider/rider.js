@@ -461,6 +461,10 @@ async function uploadIncidentImage(file) {
   return body.url;
 }
 
+// 【抢单链路 1/5 · 前端】
+// 浏览器在这里不做任何并发控制：不排队、不加锁、不先查一次任务状态。
+// 它只做三件事：置灰按钮、发一次请求、按结果提示。
+// 谁抢到由后端那条 CAS UPDATE 决定；409 是预期结果（已被别人抢走），不是异常。
 async function mutateTask(button, path, body) {
   button.disabled = true;
   try {
@@ -569,6 +573,8 @@ async function openRiderMap(id) {
     const locate = event.target.closest('[data-locate]');
     if (locate) { locateForTaskSort(); return; }
     if (event.target.closest('[data-go-online]')) { toggleAvailability(); return; }
+    // data-claim 就是任务 id；请求体是空的，身份全在 Authorization 里。
+    // 前端只能表达“我要这一单”，伪造不了“我是谁”。
     const button = event.target.closest('[data-claim]');
     if (button) mutateTask(button, `/api/v1/tasks/${encodeURIComponent(button.dataset.claim)}/claim`, {});
   });

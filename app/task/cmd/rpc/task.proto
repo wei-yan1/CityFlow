@@ -98,6 +98,12 @@ service Task {
   rpc ListRiderReports(ListQuery) returns (JsonReply);
   rpc ResolveRiderReport(IdBody) returns (JsonReply);
 
+  // In-app inbox. The caller is always the authenticated user; these RPCs do
+  // not take a user id so a client cannot read someone else's mailbox.
+  rpc ListNotifications(JsonBody) returns (JsonReply);
+  rpc UnreadNotifications(Empty) returns (JsonReply);
+  rpc MarkNotificationsRead(JsonBody) returns (JsonReply);
+
   rpc GetTaskInternal(IdRequest) returns (JsonReply);
   rpc ListTasksInternal(ListQuery) returns (JsonReply);
   rpc GetRiderByUser(IdRequest) returns (JsonReply);

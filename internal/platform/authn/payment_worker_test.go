@@ -12,16 +12,18 @@ import (
 
 func TestPaymentWorkerAuthScope(t *testing.T) {
 	secret := []byte("test-secret")
-	const method = "/task.Task/ListTasksInternal"
-	interceptor := PaymentWorkerAuth(secret, method, UnaryServerInterceptor(secret, nil))
+	const listMethod = "/task.Task/ListTasksInternal"
+	const getMethod = "/task.Task/GetTaskInternal"
+	interceptor := PaymentWorkerAuth(secret, UnaryServerInterceptor(secret, nil), listMethod, getMethod)
 	for _, tc := range []struct {
 		name, method, token string
 		want                codes.Code
 	}{
-		{"worker read", method, PaymentWorkerToken(secret), codes.OK},
+		{"worker list", listMethod, PaymentWorkerToken(secret), codes.OK},
+		{"worker snapshot", getMethod, PaymentWorkerToken(secret), codes.OK},
 		{"worker write", "/task.Task/Claim", PaymentWorkerToken(secret), codes.Unauthenticated},
-		{"wrong credential", method, PaymentWorkerToken([]byte("wrong")), codes.Unauthenticated},
-		{"missing credential", method, "", codes.Unauthenticated},
+		{"wrong credential", listMethod, PaymentWorkerToken([]byte("wrong")), codes.Unauthenticated},
+		{"missing credential", getMethod, "", codes.Unauthenticated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("authorization", "Bearer "+tc.token))

@@ -1054,14 +1054,38 @@ func (s *Store) MarkUsed(ctx context.Context, id, taskID, paymentOrderID string,
 	return nil
 }
 
+// Release is idempotent and owns the whole claim projection. A claim can be
+// released from LOCKED (checkout closed) or USED (paid order refunded); both
+// paths clear task_id, payment_order_id, discount_fen and used_at in the same
+// statement. Promotion is the only writer of these claim fields.
 func (s *Store) Release(ctx context.Context, id, taskID string) error {
 	result := s.db.ORM.WithContext(ctx).Model(&couponClaimRecord{}).
-		Where("id = ? AND status = ? AND task_id = ?", id, coupon.ClaimLocked, taskID).
-		Updates(map[string]any{"status": coupon.ClaimUnused, "task_id": nil, "updated_at": time.Now().UTC()})
+		Where("id = ? AND task_id = ? AND status IN ?", id, taskID, []string{coupon.ClaimLocked, coupon.ClaimUsed}).
+		Updates(map[string]any{
+			"status": coupon.ClaimUnused, "task_id": nil, "payment_order_id": nil,
+			"discount_fen": 0, "used_at": nil, "updated_at": time.Now().UTC(),
+		})
 	if result.Error != nil {
 		return fmt.Errorf("release coupon: %w", result.Error)
 	}
-	return nil
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	// A retry after a crash is expected. Only a claim still held by another
+	// task/order is a real conflict; a missing/expired claim is not this
+	// caller's business key and must not block payment state cleanup.
+	var current couponClaimRecord
+	load := s.db.ORM.WithContext(ctx).Where("id = ?", id).Limit(1).Find(&current)
+	if load.Error != nil {
+		return fmt.Errorf("load coupon claim for release: %w", load.Error)
+	}
+	if load.RowsAffected == 0 {
+		return nil
+	}
+	if current.Status == coupon.ClaimUnused || current.Status == coupon.ClaimExpired {
+		return nil
+	}
+	return fmt.Errorf("%w: 优惠券仍被任务 %s 占用", coupon.ErrConflict, stringValue(current.TaskID))
 }
 
 // ReleaseStaleLocked returns claims whose checkout never reached payment.
@@ -1072,7 +1096,7 @@ func (s *Store) ReleaseStaleLocked(ctx context.Context, before time.Time, limit 
 		limit = 1000
 	}
 	result := s.db.ORM.WithContext(ctx).Exec(
-		"UPDATE coupon_claims SET status = ?, task_id = NULL, payment_order_id = NULL, updated_at = ? "+
+		"UPDATE coupon_claims SET status = ?, task_id = NULL, payment_order_id = NULL, discount_fen = 0, used_at = NULL, updated_at = ? "+
 			"WHERE status = ? AND updated_at < ? LIMIT ?",
 		coupon.ClaimUnused, time.Now().UTC(), coupon.ClaimLocked, before, limit,
 	)
@@ -1107,5 +1131,3 @@ func stringValue(value *string) string {
 	}
 	return *value
 }
-
-

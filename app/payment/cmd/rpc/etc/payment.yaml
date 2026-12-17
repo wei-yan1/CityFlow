@@ -5,6 +5,7 @@ Timeout: 10000
 DataSource: ""
 JWTSecret: ""
 RabbitMQURL: ""
+AuthStatusCacheTTLSeconds: 60
 IdentityRPC:
   Endpoints:
     - 127.0.0.1:8090

@@ -37,6 +37,9 @@ type TrackQueue interface {
 	RemoveTrackMembers(context.Context, string, []string) error
 	ForgetRiderIfEmpty(context.Context, string) (bool, error)
 	AcquireArchiverLock(context.Context, time.Duration) (string, bool, error)
+	// RenewArchiverLock 续期。返回 false 表示锁已经过期并被别的实例拿走，
+	// 调用方必须立刻停止本轮归档，否则两个实例会同时推进同一个 cursor。
+	RenewArchiverLock(context.Context, string, time.Duration) (bool, error)
 	ReleaseArchiverLock(context.Context, string) error
 }
 

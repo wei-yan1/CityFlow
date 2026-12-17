@@ -37,7 +37,7 @@ const (
 
 // Publisher is a lazy, reconnecting RabbitMQ topic publisher. A single instance
 // can be shared by an outbox relay.
-type Publisher struct {
+type amqpPublisher struct {
 	url      string
 	exchange string
 
@@ -46,18 +46,18 @@ type Publisher struct {
 	ch   *amqp.Channel
 }
 
-func NewPublisher(url string) *Publisher {
-	return NewPublisherWithExchange(url, defaultExchange)
+func newAMQPPublisher(url string) *amqpPublisher {
+	return newAMQPPublisherWithExchange(url, defaultExchange)
 }
 
-func NewPublisherWithExchange(url, exchange string) *Publisher {
-	return &Publisher{url: strings.TrimSpace(url), exchange: strings.TrimSpace(exchange)}
+func newAMQPPublisherWithExchange(url, exchange string) *amqpPublisher {
+	return &amqpPublisher{url: strings.TrimSpace(url), exchange: strings.TrimSpace(exchange)}
 }
 
 // Probe verifies that the broker is reachable and the exchange can be declared.
 // It is useful at bootstrap when a service must decide between the durable
 // outbox path and a local synchronous fallback.
-func (p *Publisher) Probe(ctx context.Context) error {
+func (p *amqpPublisher) Probe(ctx context.Context) error {
 	if p == nil || p.url == "" {
 		return errors.New("rabbitmq url is empty")
 	}
@@ -69,7 +69,7 @@ func (p *Publisher) Probe(ctx context.Context) error {
 	return ctx.Err()
 }
 
-func (p *Publisher) Publish(ctx context.Context, msg messaging.Message) error {
+func (p *amqpPublisher) Publish(ctx context.Context, msg messaging.Message) error {
 	if p == nil || p.url == "" {
 		return errors.New("rabbitmq url is empty")
 	}
@@ -123,13 +123,13 @@ func (p *Publisher) Publish(ctx context.Context, msg messaging.Message) error {
 	return nil
 }
 
-func (p *Publisher) Close() error {
+func (p *amqpPublisher) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.resetLocked()
 }
 
-func (p *Publisher) ensureLocked() error {
+func (p *amqpPublisher) ensureLocked() error {
 	if p.conn != nil && !p.conn.IsClosed() && p.ch != nil {
 		return nil
 	}
@@ -159,7 +159,7 @@ func (p *Publisher) ensureLocked() error {
 	return nil
 }
 
-func (p *Publisher) resetLocked() error {
+func (p *amqpPublisher) resetLocked() error {
 	var err error
 	if p.ch != nil {
 		err = p.ch.Close()
@@ -180,7 +180,7 @@ func (p *Publisher) resetLocked() error {
 // Consumer subscribes a durable queue to one or more routing keys. Failed
 // handlers are republished with an incremented retry header; after the retry
 // limit the delivery is rejected into the queue's dead-letter queue.
-type Consumer struct {
+type amqpConsumer struct {
 	url      string
 	exchange string
 	queue    string
@@ -191,12 +191,12 @@ type Consumer struct {
 	readyOnce sync.Once
 }
 
-func NewConsumer(url, queue string, bindings ...string) *Consumer {
-	return NewConsumerWithExchange(url, defaultExchange, queue, bindings...)
+func newAMQPConsumer(url, queue string, bindings ...string) *amqpConsumer {
+	return newAMQPConsumerWithExchange(url, defaultExchange, queue, bindings...)
 }
 
-func NewConsumerWithExchange(url, exchange, queue string, bindings ...string) *Consumer {
-	return &Consumer{
+func newAMQPConsumerWithExchange(url, exchange, queue string, bindings ...string) *amqpConsumer {
+	return &amqpConsumer{
 		url: strings.TrimSpace(url), exchange: strings.TrimSpace(exchange),
 		queue: strings.TrimSpace(queue), bindings: append([]string(nil), bindings...),
 		retries: defaultRetryLimit, ready: make(chan struct{}),
@@ -206,14 +206,14 @@ func NewConsumerWithExchange(url, exchange, queue string, bindings ...string) *C
 // Ready closes after the durable exchange, queue and bindings have been
 // declared. Producers that write to this queue should wait for it before
 // publishing, otherwise a message can be routed to an exchange with no binding.
-func (c *Consumer) Ready() <-chan struct{} {
+func (c *amqpConsumer) Ready() <-chan struct{} {
 	if c == nil {
 		return nil
 	}
 	return c.ready
 }
 
-func (c *Consumer) WithRetryLimit(limit int) *Consumer {
+func (c *amqpConsumer) WithRetryLimit(limit int) consumer {
 	if limit > 0 {
 		c.retries = limit
 	}
@@ -222,7 +222,7 @@ func (c *Consumer) WithRetryLimit(limit int) *Consumer {
 
 // Consume blocks and reconnects until ctx is cancelled. Queue setup failures are
 // logged and retried because the broker may simply be starting.
-func (c *Consumer) Consume(ctx context.Context, _ string, _ []string, handler messaging.Handler) error {
+func (c *amqpConsumer) Consume(ctx context.Context, _ string, _ []string, handler messaging.Handler) error {
 	if c == nil || c.url == "" {
 		return errors.New("rabbitmq url is empty")
 	}
@@ -244,7 +244,7 @@ func (c *Consumer) Consume(ctx context.Context, _ string, _ []string, handler me
 	}
 }
 
-func (c *Consumer) consumeOnce(ctx context.Context, handler messaging.Handler) error {
+func (c *amqpConsumer) consumeOnce(ctx context.Context, handler messaging.Handler) error {
 	conn, err := amqp.DialConfig(c.url, amqp.Config{
 		Heartbeat: 30 * time.Second,
 		Locale:    "en_US",
@@ -296,7 +296,7 @@ func (c *Consumer) consumeOnce(ctx context.Context, handler messaging.Handler) e
 	}
 }
 
-func (c *Consumer) declareQueue(ch *amqp.Channel) error {
+func (c *amqpConsumer) declareQueue(ch *amqp.Channel) error {
 	dlx := c.exchange + ".dlx"
 	dlq := c.queue + ".dlq"
 	if err := ch.ExchangeDeclare(dlx, "direct", true, false, false, false, nil); err != nil {
@@ -318,7 +318,7 @@ func (c *Consumer) declareQueue(ch *amqp.Channel) error {
 	return nil
 }
 
-func (c *Consumer) handleDelivery(ctx context.Context, ch *amqp.Channel, delivery amqp.Delivery, handler messaging.Handler) {
+func (c *amqpConsumer) handleDelivery(ctx context.Context, ch *amqp.Channel, delivery amqp.Delivery, handler messaging.Handler) {
 	msg := messaging.Message{
 		ID:          delivery.MessageId,
 		Type:        delivery.Type,
@@ -432,4 +432,4 @@ func cloneHeaders(headers amqp.Table) amqp.Table {
 	return out
 }
 
-func (c *Consumer) Close() error { return nil }
+func (c *amqpConsumer) Close() error { return nil }

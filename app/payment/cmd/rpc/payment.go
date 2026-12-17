@@ -115,7 +115,12 @@ func main() {
 		workerWG.Wait()
 	}()
 
-	eventCtx, stopEvents := context.WithCancel(context.Background())
+	eventCtx, stopEvents := context.WithCancel(workerCtx)
+	go func() {
+		if err := authn.RunStatusInvalidations(eventCtx, ctx.Status, c.RabbitMQURL); err != nil && eventCtx.Err() == nil {
+			log.Printf("payment auth invalidation consumer: %v", err)
+		}
+	}()
 	ctx.StartEvents(eventCtx)
 	defer stopEvents()
 

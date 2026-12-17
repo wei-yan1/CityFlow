@@ -3,52 +3,77 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"cityflow/app/gateway/cmd/api/internal/svc"
-	notificationclient "cityflow/app/notification/cmd/rpc/notificationclient"
+	taskclient "cityflow/app/task/cmd/rpc/taskclient"
 	"cityflow/internal/platform/httpkit"
 )
 
+// The public inbox contract is unchanged in shape (list / unread / mark read),
+// but paging is keyset based: cursor + limit replace offset. The messages
+// themselves live in Task's inbox module; Gateway only forwards the caller's
+// own mailbox.
+
+type notificationListBody struct {
+	UnreadOnly bool   `json:"unread_only"`
+	Cursor     string `json:"cursor"`
+	Limit      int    `json:"limit"`
+}
+
 func ListNotifications(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := requestUser(r)
-		if !ok {
+		if _, _, ok := requestUser(r); !ok {
 			httpkit.WriteError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		limit, offset := pageQuery(r)
-		reply, err := s.Notification.List(rpcContext(r), &notificationclient.ListReq{
-			UserId: userID, UnreadOnly: r.URL.Query().Get("unread") == "true", Limit: limit, Offset: offset,
-		})
+		query := r.URL.Query()
+		body := notificationListBody{
+			UnreadOnly: strings.EqualFold(query.Get("unread"), "true"),
+			Cursor:     strings.TrimSpace(query.Get("cursor")),
+			Limit:      20,
+		}
+		if raw := strings.TrimSpace(query.Get("limit")); raw != "" {
+			limit, err := strconv.Atoi(raw)
+			if err != nil || limit <= 0 {
+				httpkit.WriteError(w, http.StatusBadRequest, "limit must be a positive integer")
+				return
+			}
+			body.Limit = limit
+		}
+		payload, err := json.Marshal(body)
+		if err != nil {
+			httpkit.WriteError(w, http.StatusInternalServerError, "could not encode request")
+			return
+		}
+		reply, err := s.Task.ListNotifications(rpcContext(r), &taskclient.JsonBody{BodyJson: payload})
 		if err != nil {
 			writeNotificationError(w, err)
 			return
 		}
-		writeProtoJSON(w, http.StatusOK, reply)
+		writeRawJSON(w, http.StatusOK, reply.GetBodyJson())
 	}
 }
 
 func UnreadNotifications(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := requestUser(r)
-		if !ok {
+		if _, _, ok := requestUser(r); !ok {
 			httpkit.WriteError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
-		reply, err := s.Notification.Unread(rpcContext(r), &notificationclient.UnreadReq{UserId: userID})
+		reply, err := s.Task.UnreadNotifications(rpcContext(r), &taskclient.Empty{})
 		if err != nil {
 			writeNotificationError(w, err)
 			return
 		}
-		writeProtoJSON(w, http.StatusOK, reply)
+		writeRawJSON(w, http.StatusOK, reply.GetBodyJson())
 	}
 }
 
 func MarkNotificationsRead(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, _, ok := requestUser(r)
-		if !ok {
+		if _, _, ok := requestUser(r); !ok {
 			httpkit.WriteError(w, http.StatusUnauthorized, "authentication required")
 			return
 		}
@@ -67,14 +92,17 @@ func MarkNotificationsRead(s *svc.ServiceContext) http.HandlerFunc {
 				return
 			}
 		}
-		reply, err := s.Notification.MarkRead(rpcContext(r), &notificationclient.MarkReadReq{
-			UserId: userID, Ids: body.IDs, All: body.All,
-		})
+		payload, err := json.Marshal(body)
+		if err != nil {
+			httpkit.WriteError(w, http.StatusInternalServerError, "could not encode request")
+			return
+		}
+		reply, err := s.Task.MarkNotificationsRead(rpcContext(r), &taskclient.JsonBody{BodyJson: payload})
 		if err != nil {
 			writeNotificationError(w, err)
 			return
 		}
-		writeProtoJSON(w, http.StatusOK, reply)
+		writeRawJSON(w, http.StatusOK, reply.GetBodyJson())
 	}
 }
 
@@ -84,7 +112,7 @@ func writeNotificationError(w http.ResponseWriter, err error) {
 		Forbidden:       "operation is not allowed",
 		NotFound:        "notification not found",
 		BadRequest:      "invalid notification request",
-		Unavailable:     "notification service unavailable",
+		Unavailable:     "notifications are temporarily unavailable",
 		Internal:        "could not process notification request",
 	})
 }

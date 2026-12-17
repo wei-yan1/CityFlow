@@ -52,10 +52,13 @@ function openTaskEditor(id) {
 
 async function cancelTask(id,button) {
   const item=ownTasks.find(task=>task.id===id);
-  if (!(await cfConfirm(item?.status==='OPEN'?'取消后任务将关闭。':'骑手可能已开始履约，取消后任务将停止。',{title:'取消任务',confirmText:'取消任务',cancelText:'返回',danger:true}))) return;
+  const reason=await cfPrompt(item?.status==='OPEN'?'取消后任务将关闭。请填写取消原因，便于后续查询和退款记录。':'骑手可能已开始履约，取消后任务将停止。请填写取消原因。',{
+    title:'取消任务',input:'取消原因',placeholder:'例如：行程有变，暂不需要配送',confirmText:'取消任务',cancelText:'返回',danger:true,
+  });
+  if (reason===null) return;
   button.disabled=true;
   try {
-    await api(`/api/v1/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await api(`/api/v1/tasks/${encodeURIComponent(id)}`, { method: 'DELETE', body: JSON.stringify({reason:reason.trim()}) });
     showNotice('任务已取消。', 'success');
     await loadTasks();
   } catch (error) { button.disabled=false;showNotice(error.status===409?'任务状态已变化，请刷新后重试。':'任务取消失败，请稍后重试。'); }
@@ -149,12 +152,28 @@ function renderPayment(result = null) {
   if (!paymentOrder) {
     host.innerHTML = '';
     status.textContent = '';
+    const generate = document.querySelector('#paymentGenerate');
+    generate.hidden = false;
+    generate.disabled = false;
     if (paymentTask) setPaymentBreakdown(Number(paymentTask.quoted_amount_fen || 0), 0, Number(paymentTask.quoted_amount_fen || 0));
     return;
   }
   const paid = paymentOrder.status === 'PAID' || result?.already_paid;
   status.style.color = paid ? '#267151' : '';
-  status.textContent = paid ? '支付已完成。' : '';
+  status.textContent = paid
+    ? '支付已完成。'
+    : paymentOrder.status === 'PENDING'
+      ? '支付单已创建，请完成支付。'
+      : ['CLOSED', 'FAILED'].includes(paymentOrder.status)
+        ? '支付单已关闭，可重新创建。'
+        : '';
+  const generate = document.querySelector('#paymentGenerate');
+  if (generate) {
+    const taskOpen = !paymentTask || paymentTask.status === 'OPEN';
+    const canCreate = taskOpen && ['CLOSED', 'FAILED'].includes(paymentOrder.status);
+    generate.hidden = !canCreate;
+    generate.disabled = !canCreate;
+  }
   const original = Number(paymentOrder.original_amount_fen || paymentOrder.amount_fen || 0);
   const discount = Number(paymentOrder.discount_fen || 0);
   setPaymentBreakdown(original, discount, Number(paymentOrder.amount_fen || 0));
@@ -188,7 +207,7 @@ function renderPayment(result = null) {
       const response = await api(`/api/v1/payments/${encodeURIComponent(paymentOrder.id)}/mock-pay`, { method: 'POST', body: '{}' });
       renderPayment({ payment: response.payment });
       await loadTasks(); await refreshCouponBadge();
-    } catch (error) { status.style.color = '#a04b3e'; status.textContent = '操作失败，请稍后重试。'; button.disabled = false; }
+    } catch (error) { status.style.color = '#a04b3e'; status.textContent = error.message || '操作失败，请稍后重试。'; button.disabled = false; }
   });
   host.querySelector('[data-sync-payment]')?.addEventListener('click', async event => {
     const button = event.currentTarget; button.disabled = true; status.textContent = '正在查询支付结果…';
@@ -196,7 +215,7 @@ function renderPayment(result = null) {
       const response = await api(`/api/v1/payments/${encodeURIComponent(paymentOrder.id)}/sync`, { method: 'POST', body: '{}' });
       renderPayment({ payment: response.payment });
       await loadTasks(); await refreshCouponBadge();
-    } catch (error) { status.style.color = '#a04b3e'; status.textContent = '操作失败，请稍后重试。'; button.disabled = false; }
+    } catch (error) { status.style.color = '#a04b3e'; status.textContent = error.message || '操作失败，请稍后重试。'; button.disabled = false; }
   });
   dialog.dataset.paymentID = paymentOrder.id;
 }

@@ -73,22 +73,32 @@ func (s *PaymentService) HandleNotify(ctx context.Context, provider string, head
 		paidAt := derefTime(notification.PaidAt, now)
 		paidOrder, payErr := s.orders.MarkPaymentPaid(ctx, order.ID, notification.TradeID, paidAt)
 		if payErr != nil {
-			entry.Result = "state_conflict"
-			s.recordNotify(ctx, entry)
-			return payErr
+			if !errors.Is(payErr, domain.ErrConflict) {
+				entry.Result = "state_conflict"
+				s.recordNotify(ctx, entry)
+				return payErr
+			}
+			// CLOSED 之后才收到扣款成功：券已经释放、任务可能已取消，
+			// 钱不能留在平台，转入自动退款而不是把订单改回 PAID。
+			if lateErr := s.handleLatePayment(ctx, order, notification.TradeID, paidAt); lateErr != nil {
+				entry.Result = "late_payment_refund_failed"
+				s.recordNotify(ctx, entry)
+				return lateErr
+			}
+			entry.Result = "late_payment_refunded"
+			break
 		}
 		s.noteCouponUsed(ctx, paidOrder)
 		entry.Result = "paid"
 	case payment.PaymentClosed:
-		if _, err := s.orders.ClosePaymentOrder(ctx, order.ID); err != nil && !errors.Is(err, domain.ErrConflict) {
+		if err := s.closeLocalAndRelease(ctx, order); err != nil {
 			entry.Result = "state_conflict"
 			s.recordNotify(ctx, entry)
 			return err
 		}
-		s.releaseCoupon(ctx, order)
 		entry.Result = "closed"
 	case payment.PaymentRefunded:
-		if _, err := s.orders.MarkPaymentRefunded(ctx, order.ID); err != nil && !errors.Is(err, domain.ErrConflict) {
+		if err := s.completeRefund(ctx, order); err != nil {
 			entry.Result = "state_conflict"
 			s.recordNotify(ctx, entry)
 			return err
@@ -162,7 +172,7 @@ func (s *PaymentService) applyRefundNotify(ctx context.Context, provider string,
 	}
 	switch notification.Status {
 	case payment.PaymentRefunded:
-		if _, err := s.orders.MarkPaymentRefunded(ctx, order.ID); err != nil {
+		if err := s.completeRefund(ctx, order); err != nil {
 			entry.Result = "state_conflict"
 			s.recordNotify(ctx, entry)
 			return err

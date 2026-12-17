@@ -47,6 +47,11 @@ func main() {
 	}()
 
 	eventCtx, stopEvents := context.WithCancel(context.Background())
+	go func() {
+		if err := authn.RunStatusInvalidations(eventCtx, ctx.Status, c.RabbitMQURL); err != nil && eventCtx.Err() == nil {
+			log.Printf("task auth invalidation consumer: %v", err)
+		}
+	}()
 	ctx.StartEvents(eventCtx)
 	if err := ctx.StartJobs(eventCtx); err != nil {
 		stopEvents()
@@ -64,7 +69,10 @@ func main() {
 	userAuth := authn.UnaryServerInterceptor(ctx.Secret, ctx.AccountActive,
 		"/task.Task/Health",
 	)
-	s.AddUnaryInterceptors(authn.PaymentWorkerAuth(ctx.Secret, task.Task_ListTasksInternal_FullMethodName, userAuth))
+	s.AddUnaryInterceptors(authn.PaymentWorkerAuth(ctx.Secret, userAuth,
+		task.Task_ListTasksInternal_FullMethodName,
+		task.Task_GetTaskInternal_FullMethodName,
+	))
 	defer s.Stop()
 
 	fmt.Printf("Starting task rpc server at %s...\n", c.ListenOn)

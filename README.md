@@ -62,7 +62,8 @@ CityFlow 是给校园和园区里的用户、兼职骑手、周边商家与平�
 | 支付与任务不被 taskId/orderId 混淆 | 任务支付只按任务报价；同一任务最多一笔活跃支付单；未支付任务不能接单 | 已达成 | `payment_orders.active_task_id` 生成列 + 唯一索引；Task Claim 走 `PaymentGate.EnsureClaimable`；`go test ./app/payment/... ./app/task/...` 通过 |
 | 位置流能订阅，轨迹能归档 | 进行中任务可建立 WSS；已完成/已取消任务拒绝；位置最终写入 `rider_track_points` | 部分达成 | 临时 `CLAIMED` 任务 WSS 握手返回 `Open`（101）；`COMPLETED` 任务返回 404；模拟上报 1 个位置后，`rider_track_points` 出现 1 条记录。多 Gateway 实例的实时广播尚未做桥接 |
 | 评价与骑手统计同源 | 商家评价只能落到真实商家；骑手完成数和评价数来自任务/反馈事实 | 已达成 | `/api/v1/tasks/d5a5.../merchant-review-target` 返回 400「该任务没有可评价的商家地点」；`/api/v1/riders/me` 返回 `completed_tasks:3`；`/api/v1/tasks/6a946.../rider` 返回 `completed_tasks:3, review_count:1` |
-| 干净环境能启动并自检 | 从空依赖启动基础设施、建库、起服务、`/readyz` 通过 | 部分达成 | 已用 `start-local.ps1` 重建并启动 9 个进程；`/readyz` 返回 `{"status":"ok"}`。本轮没有清空 Docker 数据卷做一次全新的空库重放 |
+| 干净环境能启动并自检 | 从空依赖启动基础设施、建库、起服务、`/readyz` 通过 | 部分达成 | 上一轮用 `start-local.ps1` 在九进程拓扑下重建并通过 `/readyz`；合并为八进程后只做了全量编译、vet 和单测，还没有重新空库起一遍。也没有清空 Docker 数据卷做全新的空库重放 |
+| 高并发只读链路有可复核基线 | 30 秒、100 并发、保留 P99/错误率，并说明测试边界 | 已达成（本地单机基线 + 3 实例横向扩展） | 9 个核心场景 0 错误；`notifications_unread` 在 3 个 Notification 实例下 11,070.9 QPS、P99 13.0 ms（该读路径现为 Task 的 inbox 模块）；`tasks_list` 1,782.1 QPS、P99 143.2 ms；详见 [容量评估报告](docs/qa/CityFlow-核心业务容量评估-2026-11-23.md) |
 
 ## 五、技术亮点
 
@@ -70,15 +71,15 @@ CityFlow 是给校园和园区里的用户、兼职骑手、周边商家与平�
 
 | 层 | 技术 | 版本 | 在项目里做什么 | 边界 |
 |---|---|---|---|---|
-| 语言 / 框架 | Go + go-zero | Go 1.26.4；go-zero 1.7.3 | 9 个独立进程；Gateway 提供 REST/WSS，业务服务用 zRPC；HTTP 契约在 `gateway.api`，RPC 契约在各自 `.proto` | go-zero 负责路由、服务发现配置和 RPC 骨架，不替业务做跨库事务或事件一致性 |
-| 持久化 | MySQL + GORM | MySQL 8.4.13；GORM 1.25.12 | 每个服务一个库：身份、任务、商家、支付、优惠、通知、轨迹；任务与支付靠本地事务、唯一约束保证不变量 | 服务之间不共享表、不跨库做外键或分布式事务 |
+| 语言 / 框架 | Go + go-zero | Go 1.26.4；go-zero 1.7.3 | 8 个独立进程（7 个业务服务 + Gateway）；Gateway 提供 REST/WSS，业务服务用 zRPC；HTTP 契约在 `gateway.api`，RPC 契约在各自 `.proto` | go-zero 负责路由、服务发现配置和 RPC 骨架，不替业务做跨库事务或事件一致性 |
+| 持久化 | MySQL + GORM | MySQL 8.4.13；GORM 1.25.12 | 六个业务库：身份、任务（含站内收件箱）、商家、支付、优惠、轨迹；任务与支付靠本地事务、唯一约束保证不变量 | 服务之间不共享表、不跨库做外键或分布式事务 |
 | 热状态 | Redis + go-redis | Redis 7.4.11；go-redis 9.7.0 | 骑手位置快照/GEO/待归档 ZSET；点赞集合与计数 ZSET；登录与限流辅助状态 | Redis 里的实时位置可以丢，历史轨迹以 MySQL 归档为准；点赞状态清空后不能假装全量可恢复 |
-| 消息 | RabbitMQ | 4.1.8 | Task/Payment 的 Outbox 投递；任务事件通知；轨迹批量归档；点赞绝对计数投影 | 至少一次投递，消费端必须用 inbox/唯一键做幂等，不能把 MQ 当唯一数据源 |
+| 消息 | RabbitMQ / Kafka | RabbitMQ 4.1.8；Kafka 3.9（KRaft）；kafka-go 0.4.47 | Task/Payment 的 Outbox 投递；任务事件通知；轨迹批量归档；点赞绝对计数投影 | 由 `CITYFLOW_MQ_URL` 选择 broker：`amqp://` 走 RabbitMQ，`host:port` 走 Kafka；两者都是至少一次投递，消费端必须用 inbox/唯一键做幂等，不能把 MQ 当唯一数据源 |
 | 前端 | 原生 JavaScript + 高德 JS API 2.0 / Leaflet 1.9.4 | 高德 JS API 2.0；Leaflet 1.9.4 | Gateway 直接托管单页应用；地图、任务表单、角色工作台都在浏览器里运行，没有前端构建步骤 | 不是四个独立前端应用，也没有 SSR；Node 只用于语法检查，不是运行时依赖 |
 | 实时 / RPC | gorilla/websocket + gRPC | gorilla/websocket 1.5.3；gRPC 1.65.0 | 任务位置流用 WebSocket 子协议携带 JWT；服务间同步查询/命令走 gRPC | 当前实时事件总线是单 Gateway 进程内广播，多实例需要额外桥接 |
 | 部署 / 任务 | Docker Compose + PowerShell 7 + 可选 XXL-JOB | Docker Compose v2；PowerShell 7.6.4；XXL-JOB 可选 | 本地拉起 MySQL/Redis/RabbitMQ/PostGIS；`start-local.ps1` 负责建库、构建、起进程和健康检查；Payment 可接 XXL-JOB 调度对账 | 面向本地开发；不是生产级编排、监控和自动扩缩容方案 |
 
-**核心链路**：Go + go-zero + MySQL + RabbitMQ。  
+**核心链路**：Go + go-zero + MySQL + RabbitMQ/Kafka。  
 **支撑设施**：Redis 热状态、高德/Leaflet 地图、原生前端、PowerShell/Docker Compose。  
 **仅演示 / 未接入运行路径**：支付默认走 `MOCK` 渠道，支付宝/微信适配器需要真实商户凭证和公网 HTTPS 回调；PostGIS 容器仍启动，但当前地图搜索走 AMap；XXL-JOB 是可选调度，不是本地默认启动项。
 
@@ -126,6 +127,34 @@ CityFlow 是给校园和园区里的用户、兼职骑手、周边商家与平�
 - 关键实现：`app/task/internal/adapter/mysql/outbox.go`、`app/payment/application/payment/payment_inbox.go`、`app/payment/application/payment/payment_settlement.go`
 - 验证：真实任务 `d5a5...` 的结算单在任务完成后变为 `PAID`；`go test ./app/task/... ./app/payment/...` 覆盖重复回调、结算重试和取消退款分支
 
+### 实测：高并发只读基线
+
+在本地 Windows 单机上，用 `hey` 对临时高限流 Gateway `:8088` 做 100 并发、keep-alive 只读压测。主 Gateway `:8087` 不改配置，仍是 `100 RPS / burst 200`，所以这组数据只代表单机服务侧基线，不是生产容量承诺。
+
+`notifications_unread` 先加了一层 1 秒本地计数缓存（跨实例最多 1 秒旧值），再横向扩到 3 个 Notification 实例；这组数据是在 2026-11-23 的九进程拓扑下测的，该读路径现为 Task 的 inbox 模块（同样的 1 秒缓存）。其余场景仍是原单实例口径。这不是把单进程能力写成 10k，而是把单实例的 MySQL 计数读和 CPU 竞争摊开，验证横向扩容边界。
+
+| 场景 | 30 秒 QPS | P99 | 错误率 |
+|---|---:|---:|---:|
+| `notifications_unread`（当时的 3 个 Notification 实例） | 11,070.9 | 13.0 ms | 0% |
+| `merchant_me` | 3,391.0 | 48.8 ms | 0% |
+| `rider_settlements` | 3,252.2 | 58.5 ms | 0% |
+| `rider_me` | 2,942.7 | 100.8 ms | 0% |
+| `coupons_mine` | 2,826.1 | 104.7 ms | 0% |
+| `task_detail` | 2,028.6 | 126.5 ms | 0% |
+| `tasks_list` | 1,782.1 | 143.2 ms | 0% |
+| `task_payment` | 1,254.7 | 179.4 ms | 0% |
+| `task_rider` | 588.1 | 304.2 ms | 0% |
+
+- `notifications_unread` 的历史峰值为 11,102.1 QPS（333,151 个 200、0 错误）；本轮复测为 11,070.9 QPS，差异约 0.3%，按同一拓扑稳定复现。合并后要复测同口径，只需把 3 个实例换成 3 个 Task。
+- 扩容曲线：单实例 6,033.7 QPS（10 秒 60,442 个 200），双实例 9,352.7 QPS（10 秒 93,609 个 200），三实例 11,102.1 QPS（30 秒）。双实例到 9.3k 后继续加并发只增加延迟，三实例才过 10k。
+- 九个核心场景均为 0 错误，没有 5xx，也没有非预期 429。
+- `tasks_list` 从 20 到 200 并发停在约 1.6k–1.8k QPS，继续加并发只增加排队延迟；任务详情、列表、骑手、支付、骑手资料五个接口共享同一个 **默认 12 条 MySQL 连接池**，不是 Gateway CPU 或客户端并发不足。
+- `task_rider` 需要聚合骑手资料、评价列表和任务上下文，单次约 20 ms，是核心读路径里最慢的一项（588 QPS / P99 304 ms）。
+- 默认 `:8087` 的 10 秒限流验证只放行约 115.6 个 200/秒、产生 998,844 个 429；`hey` 的 104.6k req/s 是拒绝路径吞吐，不能当业务能力。
+- `task_payment`、`rider_settlements`、`coupons_mine` 的 30 秒复测分别为 1,254.7 / 3,252.2 / 2,826.1 QPS，均 0 错误；之前 10 秒补充数据只作历史记录。
+
+完整数据、原始输出和截图见 [高并发只读压测报告](docs/qa/CityFlow-高并发只读压测报告-2026-11-23.md)。
+
 ## 六、整体架构
 
 ```mermaid
@@ -137,12 +166,10 @@ flowchart LR
     G --> P[Payment :8094]
     G --> PR[Promotion :8098]
     G --> TR[Tracking WSS :8093]
-    G --> N[Notification :8099]
     G --> R[Reaction :8097]
-    T <--> MQ[(RabbitMQ)]
+    T <--> MQ[(RabbitMQ / Kafka)]
     P <--> MQ
     D <--> MQ
-    N <--> MQ
     R <--> MQ
     TR --> Redis[(Redis<br/>位置 / GEO / 点赞)]
     R --> Redis
@@ -151,14 +178,13 @@ flowchart LR
     D --> DB
     P --> DB
     PR --> DB
-    N --> DB
     TR --> DB
 ```
 
 | 层 | 职责 | 关键模块 | 不负责什么 |
 |---|---|---|---|
 | 入口层 | 鉴权、路由、限流、静态页面、WSS 代理 | `app/gateway` | 不拥有任务/支付状态；不替下游做业务校验 |
-| 业务层 | 账号、任务状态机、商家与地图、支付/结算、优惠券、通知、位置、点赞 | `identity`、`task`、`discovery`、`payment`、`promotion`、`tracking`、`notification`、`reaction` | 不读别的服务的表，不 import 别的服务的 domain |
+| 业务层 | 账号、任务状态机与站内收件箱、商家与地图、支付/结算、优惠券、位置、点赞 | `identity`、`task`、`discovery`、`payment`、`promotion`、`tracking`、`reaction` | 不读别的服务的表，不 import 别的服务的 domain |
 | 异步 / 任务层 | Outbox 投递、inbox 去重、轨迹归档、点赞投影、结算重试 | Task outbox relay、Payment settlement worker、Tracking TrackArchiver、Reaction projector | 不是唯一数据源；消息丢失必须能从业务表/待归档队列恢复 |
 | 数据层 | 持久化、热状态、消息 | MySQL、Redis、RabbitMQ | 不反向调用业务接口，不承担业务规则 |
 
@@ -174,7 +200,7 @@ flowchart LR
 | 2. 校验 | 校验任务归属、取送地点、金额、联系人；任务 ID 和幂等键由服务端生成/校验 | Task application | 地点无效或金额非法时拒绝，不写任务；重复幂等键返回已有任务 | `app/task/application/task/task_service.go` |
 | 3. 业务处理 | Task 建 `OPEN` 任务；用户创建支付单，Payment 读取任务报价；支付回调把支付单推进到 `PAID`；骑手接单前 Payment 回查可接单状态 | Task + Payment | 未支付时骑手接单返回 409；Payment 暂时不可用时开放池按可见性 fail-open，但接单仍强校验 | `app/task/application/task/task_service.go`、`app/payment/application/payment/payment_service.go` |
 | 4. 持久化 | Task 写 `tasks`、`task_events`、`task_outbox`；Payment 写 `payment_orders`、`payment_notifies`、`rider_settlements` | 各服务 repository | 事务失败回滚；活跃支付单冲突由唯一索引兜住；重复回调由 inbox/CAS 拒绝 | `payment_001_payment.sql`、`app/task/internal/adapter/mysql/outbox.go` |
-| 5. 异步 / 回调 | `task.created/completed/cancelled` 经 Outbox 进 RabbitMQ；Notification 写站内信；Payment 建结算单并重试出款 | Outbox relay、Payment worker、Notification consumer | 消息至少一次；消费端按事件 ID 去重；结算失败保留 `PENDING/FAILED/UNKNOWN` 并重试 | `app/payment/application/payment/payment_settlement.go` |
+| 5. 异步 / 回调 | `task.created/completed/cancelled` 经 Outbox 进 RabbitMQ；Task 的 `task.inbox` 消费者写站内信；Payment 建结算单并重试出款 | Outbox relay、Payment worker、Task inbox consumer | 消息至少一次；消费端按事件 ID 去重；结算失败保留 `PENDING/FAILED/UNKNOWN` 并重试 | `app/payment/application/payment/payment_settlement.go` |
 | 6. 结果 | 任务详情显示 `COMPLETED`、支付 `PAID`、结算 `PAID`；用户评价骑手后，骑手卡片显示 1 条评价、累计 3 单 | Gateway 页面 + Task/Payment API | 最终一致前页面显示“待结算/处理中”，不假装已到账 | [任务详情截图](#八实际运行) |
 
 ```text
@@ -186,7 +212,7 @@ flowchart LR
   → 支付回调 / Mock 支付 → payment_orders = PAID
   → 骑手接单（Payment.EnsureClaimable 通过）
   → 取件 / 送达 → Task = COMPLETED
-  → Outbox → Notification / Payment settlement
+  → Outbox → Task inbox / Payment settlement
   → 用户评价 → rider_feedback + 骑手统计
 ```
 
@@ -231,14 +257,14 @@ Copy-Item deploy/.env.example deploy/.env
 # 2. 启动基础设施
 docker compose -f deploy/docker-compose.yml up -d
 
-# 3. 建库、构建并启动 9 个进程
+# 3. 建库、构建并启动 8 个进程
 .\scripts\microservices\start-local.ps1 -Build -SkipDocker
 
 # 4. 打开
 # http://localhost:8087/login
 ```
 
-`start-local.ps1` 会调用 `scripts/db/init-service-databases.ps1` 创建 7 个服务库和账号，按依赖顺序启动服务，最后等待 Gateway 的 `/readyz`。如果 Docker 基础设施已经在运行，可以保留 `-SkipDocker`。
+`start-local.ps1` 会调用 `scripts/db/init-service-databases.ps1` 创建 6 个服务库和账号，声明 MQ 拓扑，按依赖顺序启动服务，最后等待 Gateway 的 `/readyz`。如果 Docker 基础设施已经在运行，可以保留 `-SkipDocker`。
 
 演示账号密码统一为 `cityflow123`：
 
@@ -344,7 +370,7 @@ $body = @{ email = 'user@cityflow.local'; password = 'cityflow123' } | ConvertTo
 | 文档 | 内容 |
 |---|---|
 | [`docs/DESIGN-CONSTRAINTS.md`](docs/DESIGN-CONSTRAINTS.md) | 最高优先级工程约束、依赖方向和数据所有权 |
-| [`docs/architecture/microservices.md`](docs/architecture/microservices.md) | 九个服务的边界、同步 RPC 与异步事件的分工 |
+| [`docs/architecture/microservices.md`](docs/architecture/microservices.md) | 八进程（7 个业务服务 + Gateway）的边界、同步 RPC 与异步事件的分工 |
 | [`docs/architecture/payment.md`](docs/architecture/payment.md) | 支付、退款、结算、对账和渠道适配 |
 | [`docs/architecture/map-tracking.md`](docs/architecture/map-tracking.md) | 地图 provider、坐标转换、位置流和轨迹归档 |
 | [`docs/architecture/reactions.md`](docs/architecture/reactions.md) | 点赞/收藏的 Redis 热状态与绝对计数投影 |

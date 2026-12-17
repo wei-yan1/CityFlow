@@ -43,3 +43,16 @@ func ServePage(w http.ResponseWriter, name string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write(content)
 }
+
+// ServeFavicon answers the browser's automatic /favicon.ico request. Keeping
+// it in the embedded web tree means the route works in every deployment mode.
+func ServeFavicon(w http.ResponseWriter) {
+	content, err := files.ReadFile("assets/favicon.svg")
+	if err != nil {
+		http.Error(w, "favicon unavailable", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	_, _ = w.Write(content)
+}

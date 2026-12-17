@@ -6,21 +6,23 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
+	inboxservice "cityflow/app/task/application/inbox"
 	"cityflow/app/task/domain/rider"
 	"cityflow/internal/common/domain"
 	"cityflow/internal/platform/messaging"
+	"cityflow/internal/platform/mq"
 )
 
-// StartEvents starts the Task outbox relay and the rider-approval consumer. The
-// two run independently: a broker outage delays publishing, while the consumer
-// reconnects on its own.
+// StartEvents starts the Task consumers and the outbox relay. Consumers start
+// first: each one declares its queue, and a reader that is already attached
+// cannot miss the first events a relay publishes. The relay then waits for the
+// deployment-provisioned topology (payment, tracking and inbox queues) before
+// publishing, so a missing downstream queue cannot silently drop events.
 func (s *ServiceContext) StartEvents(ctx context.Context) {
 	if s == nil {
 		return
-	}
-	if s.Relay != nil {
-		go s.Relay.Run(ctx)
 	}
 	if s.Consumer != nil {
 		go func() {
@@ -36,6 +38,58 @@ func (s *ServiceContext) StartEvents(ctx context.Context) {
 			}
 		}()
 	}
+	if s.InboxConsumer != nil {
+		go func() {
+			if err := s.InboxConsumer.Consume(ctx, "", nil, s.handleInboxEvent); err != nil && ctx.Err() == nil {
+				log.Printf("task inbox consumer stopped: %v", err)
+			}
+		}()
+	}
+	if s.Relay != nil {
+		go func() {
+			if err := mq.WaitTopology(ctx, s.MQURL, mq.CityFlowTopology(), 2*time.Second); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("task outbox relay not started: %v", err)
+				}
+				return
+			}
+			s.Relay.Run(ctx)
+		}()
+	}
+}
+
+// taskEventEnvelope is the payload Task writes to its outbox for task.created,
+// task.completed and task.cancelled.
+type taskEventEnvelope struct {
+	ID        string `json:"id"`
+	UserID    string `json:"user_id"`
+	TaskID    string `json:"task_id"`
+	CreatedBy string `json:"created_by"`
+	Title     string `json:"title"`
+}
+
+// handleInboxEvent projects a task event into the recipient's inbox. The event
+// id and occurred_at travel with the message: event id deduplicates replays and
+// occurred_at keeps the list ordered by when things happened, not when the
+// consumer happened to run.
+func (s *ServiceContext) handleInboxEvent(ctx context.Context, msg messaging.Message) error {
+	if s.Inbox == nil {
+		return errors.New("task inbox module is unavailable")
+	}
+	var event taskEventEnvelope
+	if err := json.Unmarshal(msg.Payload, &event); err != nil {
+		return fmt.Errorf("decode %s: %w", msg.Type, err)
+	}
+	return s.Inbox.Ingest(ctx, inboxservice.TaskEvent{
+		EventID:    msg.ID,
+		Type:       msg.Type,
+		OccurredAt: msg.OccurredAt,
+		EntityID:   event.ID,
+		TaskID:     event.TaskID,
+		UserID:     event.UserID,
+		CreatedBy:  event.CreatedBy,
+		Title:      event.Title,
+	})
 }
 
 type likeCountItem struct {

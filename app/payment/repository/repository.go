@@ -23,8 +23,16 @@ type PaymentRepository interface {
 	PendingPayments(context.Context, time.Time, int) ([]*payment.PaymentOrder, error)
 	RefundPendingPayments(context.Context, time.Time, int) ([]*payment.PaymentOrder, error)
 	RefundFailedPayments(context.Context, time.Time, int) ([]*payment.PaymentOrder, error)
+	// CouponReleaseCandidates finds terminal orders whose Promotion claim still
+	// needs a release command. Payment does not read Promotion's tables; it only
+	// remembers the claim id in its own payment-order snapshot.
+	CouponReleaseCandidates(context.Context, int) ([]*payment.PaymentOrder, error)
+	ClearCouponClaim(context.Context, string) error
 	SaveChargePayload(context.Context, string, string, string, time.Time) error
 	MarkPaymentPaid(context.Context, string, string, time.Time) (*payment.PaymentOrder, error)
+	// MarkPaymentPaidAfterClose 处理关单与渠道扣款的竞态：订单已经 CLOSED 时
+	// 只能转入退款链路，绝不能回到 PAID 把已释放的券再交付一次。
+	MarkPaymentPaidAfterClose(context.Context, string, string, string, time.Time) (*payment.PaymentOrder, error)
 	MarkPaymentFailed(context.Context, string, string) (*payment.PaymentOrder, error)
 	ClosePaymentOrder(context.Context, string) (*payment.PaymentOrder, error)
 	MarkPaymentRefundPending(context.Context, string, string) (*payment.PaymentOrder, error)
@@ -61,6 +69,25 @@ type PaymentNotifyBatchWriter interface {
 // checkout tests.
 type PaymentNotifyLogPurger interface {
 	PurgeNotifies(context.Context, time.Time, int) (int64, error)
+}
+
+// JobLocker is the optional lease used by singleton-style scheduled scans.
+// Deployments can run settlement and inbox workers on every instance because
+// they claim rows with SKIP LOCKED, but the reconciliation scan calls external
+// channels and must not run twice at the same time. Keeping this optional lets a
+// memory store run those scans without a lease table.
+type JobLocker interface {
+	TryAcquireJobLock(ctx context.Context, job, owner string, ttl time.Duration) (bool, error)
+	ReleaseJobLock(ctx context.Context, job, owner string) error
+}
+
+// ClosedPaymentScanner is the optional repair surface for the close/pay race.
+// A provider can confirm a close and still capture the payment; when the
+// callback for that capture arrives the order is already CLOSED, so a scan is
+// the only durable way to find it. Keeping it optional lets a memory store omit
+// the scan without breaking checkout tests.
+type ClosedPaymentScanner interface {
+	ClosedPayments(context.Context, time.Time, int) ([]*payment.PaymentOrder, error)
 }
 
 // InboxEvent is a durably stored event that can be replayed after a consumer

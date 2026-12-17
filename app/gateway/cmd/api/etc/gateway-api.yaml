@@ -8,7 +8,7 @@ Middlewares:
   Recover: false
 # Gateway verifies access tokens locally; this must match Identity/Task.
 JWTSecret: ""
-AuthStatusCacheTTLSeconds: 5
+AuthStatusCacheTTLSeconds: 60
 RateLimitRPS: 100
 RateLimitBurst: 200
 RequestTimeoutSeconds: 15
@@ -41,11 +41,6 @@ TrackingRPC:
 PromotionRPC:
   Endpoints:
     - 127.0.0.1:8098
-  NonBlock: true
-  Timeout: 5000
-NotificationRPC:
-  Endpoints:
-    - 127.0.0.1:8099
   NonBlock: true
   Timeout: 5000
 ReactionRPC:

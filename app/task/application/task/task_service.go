@@ -246,6 +246,10 @@ func (s *TaskService) OpenPoolVisible(ctx context.Context, item *task.Task) (boo
 	return true, nil
 }
 
+// 【抢单链路 4/5 · 应用层】
+// 这层只做“写之前先挡掉明显不合格的请求”：状态不是 OPEN，或者支付门禁不放行，就直接报冲突。
+// 注意它挡不住并发：这次 Get 和后面的 UPDATE 之间有时间窗，别人可能正好在这期间抢走。
+// 真正的闸门是下一站那句 WHERE status = 'OPEN'，谁赢由数据库决定。
 func (s *TaskService) Claim(ctx context.Context, id, riderID string) (*task.Task, error) {
 	if s.paymentGate != nil {
 		item, err := s.tasks.Get(ctx, id)

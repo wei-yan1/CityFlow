@@ -141,6 +141,11 @@ func CanTransitionPayment(from, to string) bool {
 		return to == PaymentRefunded || to == PaymentRefundFailed
 	case PaymentRefundFailed:
 		return to == PaymentRefundPending || to == PaymentRefunded
+	case PaymentClosed:
+		// 关单和渠道扣款之间存在竞态：本地已经关闭、渠道却扣款成功。
+		// 这时券已经释放、任务可能已取消，不能再回到 PAID 交付服务，
+		// 只能进入退款链路把钱退回，因此 CLOSED 允许流转到退款状态。
+		return to == PaymentRefundPending || to == PaymentRefunded
 	default:
 		return false
 	}

@@ -207,7 +207,6 @@ func (s *TaskServer) GetTaskInternal(ctx context.Context, in *task.IdRequest) (*
 	l := logic.NewGetTaskInternalLogic(ctx, s.svcCtx)
 	return l.GetTaskInternal(in)
 }
-
 func (s *TaskServer) ListTasksInternal(ctx context.Context, in *task.ListQuery) (*task.JsonReply, error) {
 	l := logic.NewListTasksInternalLogic(ctx, s.svcCtx)
 	return l.ListTasksInternal(in)
@@ -226,4 +225,19 @@ func (s *TaskServer) GetRiderByID(ctx context.Context, in *task.IdRequest) (*tas
 func (s *TaskServer) ProvisionRider(ctx context.Context, in *task.IdBody) (*task.JsonReply, error) {
 	l := logic.NewProvisionRiderLogic(ctx, s.svcCtx)
 	return l.ProvisionRider(in)
+}
+
+func (s *TaskServer) ListNotifications(ctx context.Context, in *task.JsonBody) (*task.JsonReply, error) {
+	l := logic.NewInboxListLogic(ctx, s.svcCtx)
+	return l.List(in)
+}
+
+func (s *TaskServer) UnreadNotifications(ctx context.Context, in *task.Empty) (*task.JsonReply, error) {
+	l := logic.NewInboxUnreadLogic(ctx, s.svcCtx)
+	return l.Unread(in)
+}
+
+func (s *TaskServer) MarkNotificationsRead(ctx context.Context, in *task.JsonBody) (*task.JsonReply, error) {
+	l := logic.NewInboxMarkReadLogic(ctx, s.svcCtx)
+	return l.MarkRead(in)
 }

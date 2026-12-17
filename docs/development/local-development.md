@@ -9,19 +9,19 @@
 
 ## 微服务模式（默认）
 
-CityFlow 默认运行 Gateway（go-zero REST/WSS）和 Identity、Discovery、Reaction、Task、Payment、Promotion、Tracking、Notification（go-zero zRPC）九个进程。Gateway 直接提供页面和静态资源；先启动依赖，再一键构建并启动全部进程：
+CityFlow 默认运行 Gateway（go-zero REST/WSS）和 Identity、Discovery、Reaction、Task、Payment、Promotion、Tracking（go-zero zRPC）七个业务服务，共八个进程；站内收件箱是 Task 内的 `inbox` 模块。Gateway 直接提供页面和静态资源；先启动依赖，再一键构建并启动全部进程：
 
 ```powershell
 .\scripts\microservices\start-local.ps1 -Build
 ```
 
-访问 <http://localhost:8087/login>。Gateway 是浏览器入口，未匹配的 API 直接返回 404。启动脚本先等各 gRPC 端口（`8090`、`8091`、`8092`、`8094`、`8095`、`8096`、`8097`、`8098`、`8099`）和 Tracking WSS（`8093`）就绪；全部通过后才监听 `8087`。停止本地进程但保留 Docker：
+访问 <http://localhost:8087/login>。Gateway 是浏览器入口，未匹配的 API 直接返回 404。启动脚本先声明 MQ 拓扑，再等各 gRPC 端口（`8090`、`8091`、`8092`、`8094`、`8095`、`8097`、`8098`）和 Tracking WSS（`8093`）就绪；全部通过后才监听 `8087`。停止本地进程但保留 Docker：
 
 ```powershell
 .\scripts\microservices\stop-local.ps1
 ```
 
-服务目录按 goctl 官方结构组织：`app/gateway/cmd/api`、`app/identity/cmd/rpc`、`app/discovery/cmd/rpc`、`app/reaction/cmd/rpc`、`app/task/cmd/rpc`、`app/payment/cmd/rpc`、`app/promotion/cmd/rpc`、`app/tracking/cmd/rpc`、`app/notification/cmd/rpc`。修改 REST 契约先改 `gateway.api` 并运行 `goctl api validate --api app/gateway/cmd/api/gateway.api`；修改 RPC 契约先改对应 `.proto` 再重新生成 pb/client/server。不要再新增 `services/<name>/main.go`。
+服务目录按 goctl 官方结构组织：`app/gateway/cmd/api`、`app/identity/cmd/rpc`、`app/discovery/cmd/rpc`、`app/reaction/cmd/rpc`、`app/task/cmd/rpc`、`app/payment/cmd/rpc`、`app/promotion/cmd/rpc`、`app/tracking/cmd/rpc`。修改 REST 契约先改 `gateway.api` 并运行 `goctl api validate --api app/gateway/cmd/api/gateway.api`；修改 RPC 契约先改对应 `.proto` 再重新生成 pb/client/server。不要再新增 `services/<name>/main.go`。
 
 Gateway 的边缘配置在 `app/gateway/cmd/api/etc/gateway-api.yaml`：
 
@@ -51,9 +51,9 @@ Compose 启动 MySQL、Redis、PostGIS、RabbitMQ；默认端口：MySQL `3307`�
 .\scripts\microservices\start-local.ps1 -Build -SkipDocker
 ```
 
-各服务配置在各自 `etc/*.yaml`，Gateway 通过 `gateway-api.yaml` 指向九个 gRPC endpoints 和 Tracking WSS。`REDIS_ADDR`、`CITYFLOW_JWT_SECRET`、`RABBITMQ_URL` 等共享环境变量按需覆盖。
+各服务配置在各自 `etc/*.yaml`，Gateway 通过 `gateway-api.yaml` 指向七个 gRPC endpoints 和 Tracking WSS。`REDIS_ADDR`、`CITYFLOW_JWT_SECRET`、`RABBITMQ_URL` 等共享环境变量按需覆盖。
 
-七个有 MySQL 的服务（Identity、Task、Discovery、Payment、Promotion、Notification、Tracking）各自读取专用 DSN；Reaction 不使用 MySQL DSN：
+六个有 MySQL 的服务（Identity、Task、Discovery、Payment、Promotion、Tracking）各自读取专用 DSN；Reaction 不使用 MySQL DSN；站内收件箱共用 `TASK_DATABASE_DSN`：
 
 ```dotenv
 IDENTITY_DATABASE_DSN=identity_dev:identity_dev_pw_2026@tcp(127.0.0.1:3307)/cityflow_identity?parseTime=true&charset=utf8mb4&loc=UTC
@@ -61,15 +61,14 @@ TASK_DATABASE_DSN=task_dev:task_dev_pw_2026@tcp(127.0.0.1:3307)/cityflow_task?pa
 DISCOVERY_DATABASE_DSN=discovery_dev:discovery_dev_pw_2026@tcp(127.0.0.1:3307)/cityflow_discovery?parseTime=true&charset=utf8mb4&loc=UTC
 PAYMENT_DATABASE_DSN=payment_dev:payment_dev_pw_2026@tcp(127.0.0.1:3307)/cityflow_payment?parseTime=true&charset=utf8mb4&loc=UTC
 PROMOTION_DATABASE_DSN=promotion_dev:promotion_dev_pw_2026@tcp(127.0.0.1:3307)/cityflow_promotion?parseTime=true&charset=utf8mb4&loc=UTC
-NOTIFICATION_DATABASE_DSN=notification_dev:notification_dev_pw_2026@tcp(127.0.0.1:3307)/cityflow_notification?parseTime=true&charset=utf8mb4&loc=UTC
 TRACKING_DATABASE_DSN=tracking_dev:tracking_dev_pw_2026@tcp(127.0.0.1:3307)/cityflow_tracking?parseTime=true&charset=utf8mb4&loc=UTC
 ```
 
-`start-local.ps1` 会先执行 `scripts/db/init-service-databases.ps1` 创建八个持久化服务库和账号，再启动服务；Reaction 只依赖 Redis/RabbitMQ，不建库。每个服务只应用自己的 `service/<service>*.sql`；不再复制旧 `cityflow` 数据，也没有兼容视图。`CITYFLOW_SEED_DEMO=false` 可关闭 Identity 的演示账号初始化。
+`start-local.ps1` 会先执行 `scripts/db/init-service-databases.ps1` 创建六个持久化服务库和账号，再启动服务；Reaction 只依赖 Redis/RabbitMQ，不建库。每个服务只应用自己的 `service/<service>*.sql`；不再复制旧 `cityflow` 数据，也没有兼容视图。`CITYFLOW_SEED_DEMO=false` 可关闭 Identity 的演示账号初始化。
 
 Redis 通过 `REDIS_ADDR` 可选启用：Identity 用于刷新会话，Tracking 用于位置快照/GEO/待归档轨迹，Reaction 用于点赞状态/计数/投影队列，Gateway/Task 用于账号状态缓存；不设置或 Redis 暂时不可用时，鉴权直接读取 MySQL。缓存默认 5 秒过期，可用 `AUTH_STATUS_CACHE_TTL_SECONDS` 调整。Reaction 是独立进程，启动端口 `8097`，只依赖 Redis 与 RabbitMQ。
 
-RabbitMQ 用于跨服务事件：Task outbox relay 发布 `task.created.v1`/`task.completed.v1`/`task.cancelled.v1`；Payment 发布支付结果；Tracking 归档器发布 `rider.track.batch.v1` 到 `tracking.track-archive`，消费者写 MySQL 后删除 Redis 成员；Notification 消费任务事件。`MQ_URL` 为空时事件链路停用，RPC 主链路仍可工作；Tracking 的 MQ URL 使用 `RABBITMQ_URL`。
+RabbitMQ 用于跨服务事件：Task outbox relay 发布 `task.created.v1`/`task.completed.v1`/`task.cancelled.v1`，Task 的 `task.inbox` 消费者把它们投影成站内信；Payment 发布支付结果；Tracking 归档器发布 `rider.track.batch.v1` 到 `tracking.track-archive`，消费者写 MySQL 后删除 Redis 成员。`MQ_URL` 为空时事件链路停用，RPC 主链路仍可工作；Tracking 的 MQ URL 使用 `RABBITMQ_URL`。RabbitMQ 下先跑 `go run ./tools/mqtopology`（`start-local.ps1` 已包含）预建 exchange、队列和绑定；Kafka 下这是空操作。
 
 Gateway 的 WSS 路由是 `GET /api/v1/tasks/{id}/location/stream`，浏览器握手时在 `Sec-WebSocket-Protocol` 中发送 `cityflow` 和 `bearer.<JWT>`。Gateway 只把请求重写为 `/internal/tasks/...` 后反代到 Tracking `8093`；Tracking 本地验签、通过 Identity 校验账号 active，并调用 Task `CanTrack` 校验任务归属后订阅骑手。不要绕过 Gateway 直接连 `8093` 验收。
 

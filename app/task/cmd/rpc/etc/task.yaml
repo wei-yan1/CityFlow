@@ -2,6 +2,7 @@ Name: task.rpc
 ListenOn: 127.0.0.1:8091
 Mode: dev
 Timeout: 10000
+AuthStatusCacheTTLSeconds: 60
 DataSource: ""
 JWTSecret: ""
 InternalJobToken: ""

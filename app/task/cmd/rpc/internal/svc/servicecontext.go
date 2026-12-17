@@ -3,6 +3,7 @@ package svc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -15,10 +16,12 @@ import (
 	reactionclient "cityflow/app/reaction/cmd/rpc/reactionclient"
 	commentservice "cityflow/app/task/application/comment"
 	feedbackservice "cityflow/app/task/application/feedback"
+	inboxservice "cityflow/app/task/application/inbox"
 	"cityflow/app/task/application/ports"
 	riderservice "cityflow/app/task/application/rider"
 	taskservice "cityflow/app/task/application/task"
 	"cityflow/app/task/cmd/rpc/internal/config"
+	inboxdomain "cityflow/app/task/domain/inbox"
 	"cityflow/app/task/internal/adapter/discoveryrpc"
 	taskmysql "cityflow/app/task/internal/adapter/mysql"
 	"cityflow/app/task/internal/adapter/paymentrpc"
@@ -69,11 +72,14 @@ func (a identityAccounts) IsActive(ctx context.Context, id string) (bool, error)
 }
 
 type ServiceContext struct {
-	Config       config.Config
-	Tasks        *taskservice.TaskService
-	Riders       *riderservice.RiderService
-	Feedback     *feedbackservice.RiderFeedbackService
-	Comments     *commentservice.CommentService
+	Config   config.Config
+	Tasks    *taskservice.TaskService
+	Riders   *riderservice.RiderService
+	Feedback *feedbackservice.RiderFeedbackService
+	Comments *commentservice.CommentService
+	// Inbox is Task's own in-app notification module: message rows, read state
+	// and retention all live in the task schema.
+	Inbox        *inboxservice.Service
 	RiderRepo    repository.RiderRepository
 	Reactions    rpcadapt.Reactions
 	LikeCounts   repository.LikeProjection
@@ -85,7 +91,14 @@ type ServiceContext struct {
 	Relay        *outboxservice.OutboxRelay
 	Consumer     *mq.Consumer
 	LikeConsumer *mq.Consumer
-	XXLJob       *xxljob.Runtime
+	// InboxConsumer projects task.* events into the inbox. It consumes the
+	// broker copies; reading task_outbox directly would race the relay, which
+	// marks rows published and deletes them after retention.
+	InboxConsumer *mq.Consumer
+	// MQURL is kept so StartEvents can wait for the topology before the relay
+	// publishes its first event.
+	MQURL  string
+	XXLJob *xxljob.Runtime
 	// InternalJobToken authenticates scheduler-only calls to Discovery.
 	InternalJobToken string
 	publisher        *mq.Publisher
@@ -168,6 +181,10 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	cancel()
 	mysqlStore := taskmysql.New(db)
 	store, full = mysqlStore, mysqlStore
+	// The inbox shares the task schema and the task connection pool. It is a
+	// module, not a service: no separate process, port or database.
+	inboxStore := taskmysql.InboxStore{Store: mysqlStore}
+	inboxSvc := inboxservice.New(&inboxStore, c.InboxCacheEntries)
 	accounts = nil
 	comments = taskmysql.RiderComments{Store: mysqlStore}
 	outboxStore = taskmysql.OutboxStore{Store: mysqlStore}
@@ -223,7 +240,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	if statusTTL > 300*time.Second {
 		return nil, errors.New("AuthStatusCacheTTLSeconds must be at most 300")
 	}
-	statusCache := authn.NewStatusCache(statusTTL, func(callCtx context.Context, subject, token string) (bool, error) {
+	statusCache := authn.NewStatusCacheWithOptions(authn.StatusCacheOptions{TTL: statusTTL, CheckTimeout: 500 * time.Millisecond, FailureBackoff: 250 * time.Millisecond}, func(callCtx context.Context, subject, token string) (bool, error) {
 		if identityClient != nil {
 			reply, err := identityClient.Verify(rpcctx.WithBearer(callCtx, token), &identityclient.VerifyRequest{})
 			if err != nil {
@@ -244,6 +261,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	var relay *outboxservice.OutboxRelay
 	var consumer *mq.Consumer
 	var likeConsumer *mq.Consumer
+	var inboxConsumer *mq.Consumer
 	mqURL := strings.TrimSpace(c.RabbitMQURL)
 	if mqURL == "" {
 		mqURL = strings.TrimSpace(os.Getenv("RABBITMQ_URL"))
@@ -254,6 +272,10 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		consumer = mq.NewConsumer(mqURL, "task.rider-events", "rider.approved.v1")
 		likeConsumer = mq.NewConsumerWithExchange(mqURL, "like.record.topic", "task.like-count",
 			"RIDER_REVIEW.times.changed", "RIDER_COMMENT.times.changed")
+		// Same three events the standalone Notification service used to consume,
+		// now in a queue owned by Task.
+		inboxConsumer = mq.NewConsumer(mqURL, "task.inbox",
+			inboxdomain.EventTaskCreated, inboxdomain.EventTaskCompleted, inboxdomain.EventTaskCancelled)
 		previousClose := closeFn
 		closeFn = func() error {
 			err := previousClose()
@@ -265,6 +287,9 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 			}
 			if likeConsumer != nil {
 				_ = likeConsumer.Close()
+			}
+			if inboxConsumer != nil {
+				_ = inboxConsumer.Close()
 			}
 			return err
 		}
@@ -292,6 +317,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		Riders:           riders,
 		Comments:         commentSvc,
 		Feedback:         feedback,
+		Inbox:            inboxSvc,
 		RiderRepo:        riderRepoVar,
 		Reactions:        reactionAdapter,
 		LikeCounts:       likeCounts,
@@ -303,6 +329,8 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		Relay:            relay,
 		Consumer:         consumer,
 		LikeConsumer:     likeConsumer,
+		InboxConsumer:    inboxConsumer,
+		MQURL:            mqURL,
 		XXLJob:           jobRuntime,
 		InternalJobToken: internalJobToken,
 		publisher:        publisher,
@@ -343,12 +371,34 @@ func (s *ServiceContext) StartJobs(ctx context.Context) error {
 		Token:  s.InternalJobToken,
 		Limit:  s.Config.XXLJobRankLimit,
 	}
-	return s.XXLJob.Start(ctx, xxljob.Registration{
-		Name: "rank.build",
-		Handler: func(ctx context.Context, _ *xxljob.RunReq) (string, error) {
-			return builder.Build(ctx)
+	return s.XXLJob.Start(ctx,
+		xxljob.Registration{
+			Name: "rank.build",
+			Handler: func(ctx context.Context, _ *xxljob.RunReq) (string, error) {
+				return builder.Build(ctx)
+			},
 		},
-	})
+		// The inbox used to own its retention job inside the notification
+		// service. It now runs on the Task executor, so dropping a process must
+		// not silently disable cleanup.
+		xxljob.Registration{
+			Name:    "task.inbox.retention",
+			Handler: s.purgeInbox,
+		},
+	)
+}
+
+func (s *ServiceContext) purgeInbox(ctx context.Context, _ *xxljob.RunReq) (string, error) {
+	if s.Inbox == nil {
+		return "", errors.New("task inbox module is unavailable")
+	}
+	readRetention := time.Duration(s.Config.InboxReadRetentionDays) * 24 * time.Hour
+	unreadRetention := time.Duration(s.Config.InboxUnreadRetentionDays) * 24 * time.Hour
+	deleted, err := s.Inbox.PurgeRetention(ctx, readRetention, unreadRetention, 1000, 5)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("purged %d task notifications", deleted), nil
 }
 
 func (s *ServiceContext) Ping(ctx context.Context) error {

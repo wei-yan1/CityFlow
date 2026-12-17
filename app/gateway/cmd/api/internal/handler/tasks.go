@@ -128,6 +128,11 @@ func CancelTask(s *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
+// 【抢单链路 2/5 · 网关】
+// 网关不连数据库、不判业务：取路径里的 id，带身份调一次 RPC，再把 gRPC 错误码翻成 HTTP。
+// 注意它连请求体都不读——抢单只需要任务 id，骑手身份在 token 里。
+// 业务冲突（FailedPrecondition）由 writeTaskError 翻成 409，前端那句“状态已变化”就来自这里。
+// 入口限流在中间件里（默认 100 RPS / burst 200），超了直接 429，请求到不了下游。
 func ClaimTask(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		response, err := s.Task.Claim(rpcContext(r), &taskclient.ClaimRequest{Id: pathvar.Vars(r)["id"]})

@@ -114,6 +114,21 @@ local ends = redis.call('HGET', KEYS[1], 'endsAt')
 if ends and ends ~= '' and tonumber(ARGV[5]) >= tonumber(ends) then
     return {'reject', 'invalid'}
 end
+-- 限领计数的生命周期必须跟随活动周期，不能复用幂等结果的 TTL：
+-- 否则活动跨天时计数会在 24 小时后自动归零，限领形同虚设。
+local limitTTL = tonumber(ARGV[6])
+if not limitTTL or limitTTL <= 0 then
+    limitTTL = 86400000
+end
+if ends and ends ~= '' then
+    local remain = tonumber(ends) - tonumber(ARGV[5]) + 3600000
+    if remain > 0 then
+        limitTTL = remain
+    end
+elseif limitTTL < 2592000000 then
+    -- 没有结束时间的活动用 30 天兜底，而不是幂等结果的 24 小时。
+    limitTTL = 2592000000
+end
 local remaining = tonumber(redis.call('HGET', KEYS[1], 'remaining') or '0')
 if remaining <= 0 then
     return {'reject', 'soldout'}
@@ -128,7 +143,7 @@ end
 redis.call('HINCRBY', KEYS[1], 'remaining', -1)
 if limit > 0 then
     redis.call('HINCRBY', KEYS[2], ARGV[2], 1)
-    redis.call('PEXPIRE', KEYS[2], ARGV[6])
+    redis.call('PEXPIRE', KEYS[2], limitTTL)
 end
 local eventID = redis.call('XADD', KEYS[4], '*',
     'claim', ARGV[4], 'coupon', ARGV[1], 'user', ARGV[2], 'idem', ARGV[3])
@@ -209,26 +224,45 @@ func (s *ClaimStream) Release(ctx context.Context, reservation *promotionapp.Cla
 	return nil
 }
 
+// completeScript 只在预约仍是 pending 时写入终态。
+//
+// 这是 Complete 与 Release 的唯一仲裁点：两者都在改同一个 status，
+// 谁先把 pending 改掉谁就赢，后到的一方必须放弃，否则会出现
+// “Release 已经把库存加回去、Complete 又把状态写成 ok” 的多发。
+var completeScript = goredis.NewScript(`
+-- KEYS: 1 idempotency hash
+-- ARGV: 1 status, 2 claimID, 3 reason, 4 resultTTLms
+if redis.call('EXISTS', KEYS[1]) == 0 then
+    return 0
+end
+if redis.call('HGET', KEYS[1], 'status') ~= 'pending' then
+    return 0
+end
+redis.call('HSET', KEYS[1], 'status', ARGV[1])
+if ARGV[2] ~= '' then
+    redis.call('HSET', KEYS[1], 'claimId', ARGV[2])
+end
+if ARGV[3] ~= '' then
+    redis.call('HSET', KEYS[1], 'reason', ARGV[3])
+end
+redis.call('PEXPIRE', KEYS[1], ARGV[4])
+return 1
+`)
+
 // Complete 把消费结果写回幂等键，供请求方轮询。
-func (s *ClaimStream) Complete(ctx context.Context, reservation *promotionapp.ClaimReservation, claimID, status, reason string) error {
+// 返回 false 表示预约已经被 Release 抢先终结，本次结果未写入。
+func (s *ClaimStream) Complete(ctx context.Context, reservation *promotionapp.ClaimReservation, claimID, status, reason string) (bool, error) {
 	if reservation == nil {
-		return nil
+		return false, nil
 	}
-	values := map[string]any{"status": status}
-	if claimID != "" {
-		values["claimId"] = claimID
+	applied, err := completeScript.Run(ctx, s.client,
+		[]string{s.idemKey(reservation.UserID, reservation.CouponID, reservation.IdempotencyKey)},
+		status, claimID, reason, strconv.FormatInt(s.resultTTL.Milliseconds(), 10),
+	).Int()
+	if err != nil {
+		return false, fmt.Errorf("complete coupon reservation %s: %w", reservation.EventID, err)
 	}
-	if reason != "" {
-		values["reason"] = reason
-	}
-	pipe := s.client.TxPipeline()
-	key := s.idemKey(reservation.UserID, reservation.CouponID, reservation.IdempotencyKey)
-	pipe.HSet(ctx, key, values)
-	pipe.PExpire(ctx, key, s.resultTTL)
-	if _, err := pipe.Exec(ctx); err != nil {
-		return fmt.Errorf("complete coupon reservation %s: %w", reservation.EventID, err)
-	}
-	return nil
+	return applied == 1, nil
 }
 
 // Result 返回某个 (user, coupon, idempotencyKey) 上的当前结果；不存在时 found=false。

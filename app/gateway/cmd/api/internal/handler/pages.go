@@ -41,6 +41,10 @@ func Pages(s *svc.ServiceContext) http.HandlerFunc {
 			web.ServePage(w, page)
 			return
 		}
+		if path == "/favicon.ico" {
+			web.ServeFavicon(w)
+			return
+		}
 		switch {
 		case strings.HasPrefix(path, "/tasks/") && strings.TrimPrefix(path, "/tasks/") != "":
 			web.ServePage(w, "user/task.html")

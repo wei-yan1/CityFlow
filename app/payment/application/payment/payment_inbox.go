@@ -160,18 +160,53 @@ func (s *PaymentService) RefundCancelledTask(ctx context.Context, item *TaskView
 	if err != nil {
 		return err
 	}
-	if order.Status == payment.PaymentRefunded {
+	return s.closeCancelledPayment(ctx, order, firstNonEmptyText(item.CancelReason, "任务取消"))
+}
+
+// closeCancelledPayment is shared by the task.cancelled.v1 consumer and the
+// pending-payment reconciliation scan. Task cancellation and payment closure
+// are different aggregates: Task owns the cancel reason, while Payment owns the
+// order transition and asks Promotion to release only its own claim fields.
+func (s *PaymentService) closeCancelledPayment(ctx context.Context, order *payment.PaymentOrder, reason string) error {
+	if order == nil {
 		return nil
 	}
-	if order.Status != payment.PaymentPaid && order.Status != payment.PaymentRefundPending && order.Status != payment.PaymentRefundFailed {
+	switch order.Status {
+	case payment.PaymentClosed, payment.PaymentFailed:
+		return s.releaseCouponAndClear(ctx, order)
+	case payment.PaymentRefunded:
+		// Refunded already means the money is back. Release is idempotent and
+		// covers a crash between the REFUNDED CAS and the coupon cleanup.
+		return s.completeRefund(ctx, order)
+	case payment.PaymentPaid, payment.PaymentRefundPending, payment.PaymentRefundFailed:
+		// The task may have been paid just before cancellation. Refund with the
+		// payer recorded on the payment order; the event's CreatedBy is only a
+		// Task projection and must not become Payment's authorization source.
+		_, err := s.Refund(ctx, order.ID, order.PayerID, auth.RoleUser, reason)
+		return err
+	case payment.PaymentPending:
+		gateway, err := s.gateway(order.Provider)
+		if err != nil {
+			return err
+		}
+		if err := s.closeProviderOrder(ctx, gateway, order); err != nil {
+			return err
+		}
+		current, err := s.orders.PaymentOrder(ctx, order.ID)
+		if err != nil {
+			return err
+		}
+		if current.Status == payment.PaymentPending {
+			return fmt.Errorf("%w: 取消任务时支付单仍未关闭", domain.ErrConflict)
+		}
+		if current.Status == payment.PaymentClosed || current.Status == payment.PaymentFailed {
+			// closeProviderOrder already released the claim after the local
+			// close succeeded. Releasing a second time would still be safe, but
+			// returning here keeps the cancellation path single-purpose.
+			return nil
+		}
+		return s.closeCancelledPayment(ctx, current, reason)
+	default:
 		return nil
 	}
-	actorID := item.CreatedBy
-	if actorID == "" {
-		actorID = order.PayerID
-	}
-	if _, err := s.Refund(ctx, order.ID, actorID, auth.RoleUser, firstNonEmptyText(item.CancelReason, "任务取消")); err != nil {
-		return fmt.Errorf("refund cancelled task %s: %w", item.ID, err)
-	}
-	return nil
 }

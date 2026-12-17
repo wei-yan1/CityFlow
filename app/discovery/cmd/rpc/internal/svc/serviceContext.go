@@ -25,6 +25,7 @@ import (
 	"cityflow/internal/common/domain"
 	"cityflow/internal/common/location"
 	"cityflow/internal/integration/rpcadapt"
+	"cityflow/internal/platform/authn"
 	"cityflow/internal/platform/cache"
 	"cityflow/internal/platform/maps"
 	"cityflow/internal/platform/mq"
@@ -76,6 +77,7 @@ type ServiceContext struct {
 	Reaction  reactionclient.Reaction
 	Reactions rpcadapt.Reactions
 	Secret    []byte
+	Status    *authn.StatusCache
 	Consumer  *mq.Consumer
 	Likes     repository.LikeProjection
 	// InternalJobToken authenticates scheduler-only RPCs such as rank rebuild.
@@ -197,6 +199,20 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	closeFn = db.Close
 	pingFn = db.Ping
 	accounts = accountPort{client: identity}
+
+	statusCache := authn.NewStatusCacheWithOptions(authn.StatusCacheOptions{TTL: time.Minute, CheckTimeout: 500 * time.Millisecond, FailureBackoff: 250 * time.Millisecond}, func(ctx context.Context, subject, token string) (bool, error) {
+		if identity == nil {
+			return false, errors.New("identity service is unavailable")
+		}
+		reply, err := identity.Verify(rpcctx.WithBearer(ctx, token), &identityclient.VerifyRequest{})
+		if err != nil {
+			if status.Code(err) == codes.Unauthenticated {
+				return false, nil
+			}
+			return false, err
+		}
+		return reply.GetActive() && reply.GetSubject() == subject, nil
+	})
 
 	trustedTTL := c.TrustedTTL
 	if trustedTTL <= 0 {
@@ -325,6 +341,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		Reaction:         reaction,
 		Reactions:        reactionAdapter,
 		Secret:           []byte(secret),
+		Status:           statusCache,
 		Consumer:         consumer,
 		Likes:            likes,
 		InternalJobToken: internalJobToken,
@@ -358,17 +375,10 @@ func (s *ServiceContext) Ping(ctx context.Context) error {
 // already signature-verified; Identity confirms that the account still exists
 // and is active.
 func (s *ServiceContext) AccountActive(ctx context.Context, subject, token string) (bool, error) {
-	if s.Identity == nil {
+	if s.Status == nil {
 		return false, errors.New("identity service is unavailable")
 	}
-	reply, err := s.Identity.Verify(rpcctx.WithBearer(ctx, token), &identityclient.VerifyRequest{})
-	if err != nil {
-		if status.Code(err) == codes.Unauthenticated {
-			return false, nil
-		}
-		return false, err
-	}
-	return reply.GetActive() && reply.GetSubject() == subject, nil
+	return s.Status.IsActive(ctx, subject, token)
 }
 
 func hotCityAliases(city, adcode string) map[string]bool {

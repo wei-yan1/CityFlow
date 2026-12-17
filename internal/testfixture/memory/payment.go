@@ -126,6 +126,29 @@ func (s *Store) SaveChargePayload(_ context.Context, id, payload, payURL string,
 	return nil
 }
 
+// MarkPaymentPaidAfterClose 复刻真实存储的关单竞态语义：订单已经 CLOSED 时
+// 只能转入退款链路，不能回到 PAID。
+func (s *Store) MarkPaymentPaidAfterClose(_ context.Context, id, tradeID, reason string, paidAt time.Time) (*payment.PaymentOrder, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	order := s.paymentOrders[id]
+	if order == nil {
+		return nil, domain.ErrNotFound
+	}
+	if order.Status == payment.PaymentRefundPending || order.Status == payment.PaymentRefunded {
+		return cloneOrder(order), nil
+	}
+	if !payment.CanTransitionPayment(order.Status, payment.PaymentRefundPending) {
+		return nil, fmt.Errorf("%w: payment is %s", domain.ErrConflict, order.Status)
+	}
+	order.Status = payment.PaymentRefundPending
+	order.ProviderTradeID = tradeID
+	order.PaidAt = copyTime(&paidAt)
+	order.RefundReason = reason
+	order.UpdatedAt = time.Now().UTC()
+	return cloneOrder(order), nil
+}
+
 func (s *Store) MarkPaymentPaid(_ context.Context, id, tradeID string, paidAt time.Time) (*payment.PaymentOrder, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -304,6 +327,46 @@ func (s *Store) RefundFailedPayments(_ context.Context, updatedBefore time.Time,
 		items = items[:limit]
 	}
 	return items, nil
+}
+
+func (s *Store) CouponReleaseCandidates(_ context.Context, limit int) ([]*payment.PaymentOrder, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	items := make([]*payment.PaymentOrder, 0)
+	for _, order := range s.paymentOrders {
+		if order.CouponClaimID == "" {
+			continue
+		}
+		switch order.Status {
+		case payment.PaymentClosed, payment.PaymentRefunded, payment.PaymentFailed:
+			items = append(items, cloneOrder(order))
+		}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].UpdatedAt.Equal(items[j].UpdatedAt) {
+			return items[i].ID < items[j].ID
+		}
+		return items[i].UpdatedAt.Before(items[j].UpdatedAt)
+	})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
+func (s *Store) ClearCouponClaim(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	order := s.paymentOrders[id]
+	if order == nil {
+		return domain.ErrNotFound
+	}
+	order.CouponClaimID = ""
+	order.UpdatedAt = time.Now().UTC()
+	return nil
 }
 
 func (s *Store) NotePaymentNotify(_ context.Context, id string, at time.Time) error {

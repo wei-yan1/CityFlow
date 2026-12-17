@@ -18,6 +18,8 @@ import (
 	promotionclient "cityflow/app/promotion/cmd/rpc/promotionclient"
 	taskclient "cityflow/app/task/cmd/rpc/taskclient"
 	"cityflow/internal/integration/rpcadapt"
+	"cityflow/internal/platform/authn"
+	"cityflow/internal/platform/lock"
 	"cityflow/internal/platform/mq"
 	platformmysql "cityflow/internal/platform/mysql"
 	"cityflow/internal/platform/rpcctx"
@@ -44,6 +46,7 @@ type ServiceContext struct {
 	Consumer  *mq.Consumer
 	Secret    []byte
 
+	Status  *authn.StatusCache
 	closeFn func() error
 	pingFn  func(context.Context) error
 }
@@ -114,6 +117,9 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		WithExpiry(channels.Expiry).
 		WithFeeBPS(channels.FeeBPS).
 		WithMockPay(channels.AllowMockPay).
+		// 与领券共用同一个 lock.With 模板，只是实现换成 MySQL 租约：
+		// Payment 没有 Redis 依赖，为一次冲突回滚引入新存储不划算。
+		WithLock(lock.NewMySQL(db.ORM), 3*time.Second, 100*time.Millisecond).
 		WithInbox(store)
 	if batch, ok := any(store).(repository.PaymentNotifyBatchWriter); ok {
 		payments.WithNotifyBuffer(paymentservice.NewNotifyLogBuffer(
@@ -151,6 +157,33 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		}
 	}
 
+	statusTTL := time.Duration(c.AuthStatusCacheTTLSeconds) * time.Second
+	if raw := strings.TrimSpace(os.Getenv("AUTH_STATUS_CACHE_TTL_SECONDS")); raw != "" {
+		if value, parseErr := strconv.Atoi(raw); parseErr == nil {
+			statusTTL = time.Duration(value) * time.Second
+		}
+	}
+	if statusTTL <= 0 {
+		statusTTL = time.Minute
+	}
+	if statusTTL > 300*time.Second {
+		_ = db.Close()
+		return nil, errors.New("AuthStatusCacheTTLSeconds must be at most 300")
+	}
+	statusCache := authn.NewStatusCacheWithOptions(authn.StatusCacheOptions{TTL: statusTTL, CheckTimeout: 500 * time.Millisecond, FailureBackoff: 250 * time.Millisecond}, func(callCtx context.Context, subject, token string) (bool, error) {
+		if identity == nil {
+			return false, errors.New("identity service is unavailable")
+		}
+		reply, err := identity.Verify(rpcctx.WithBearer(callCtx, token), &identityclient.VerifyRequest{})
+		if err != nil {
+			if status.Code(err) == codes.Unauthenticated {
+				return false, nil
+			}
+			return false, err
+		}
+		return reply.GetActive() && reply.GetSubject() == subject, nil
+	})
+
 	jobRuntime, err := xxljob.NewRuntime(c.XXLJob.WithEnv("PAYMENT"), nil)
 	if err != nil {
 		_ = db.Close()
@@ -161,7 +194,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		Config: c, Orders: store,
 		Store: store, Payments: payments, WorkerInterval: channels.SettleInterval,
 		XXLJob: jobRuntime, NotifyRetention: notifyRetention,
-		Identity: identity, Task: task, Promotion: promotion, Consumer: consumer, Secret: []byte(secret),
+		Identity: identity, Task: task, Promotion: promotion, Consumer: consumer, Secret: []byte(secret), Status: statusCache,
 		closeFn: db.Close,
 		pingFn:  db.Ping,
 	}, nil
@@ -185,17 +218,10 @@ func (s *ServiceContext) Ping(ctx context.Context) error {
 }
 
 func (s *ServiceContext) AccountActive(ctx context.Context, subject, token string) (bool, error) {
-	if s.Identity == nil {
+	if s.Status == nil {
 		return false, errors.New("identity service is unavailable")
 	}
-	reply, err := s.Identity.Verify(rpcctx.WithBearer(ctx, token), &identityclient.VerifyRequest{})
-	if err != nil {
-		if status.Code(err) == codes.Unauthenticated {
-			return false, nil
-		}
-		return false, err
-	}
-	return reply.GetActive() && reply.GetSubject() == subject, nil
+	return s.Status.IsActive(ctx, subject, token)
 }
 
 func isDevMode(mode string) bool {

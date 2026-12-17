@@ -49,6 +49,12 @@ func grpcError(err error) error {
 	if err == nil {
 		return nil
 	}
+	// 下游服务（Promotion / Task）的错误已经带 gRPC 状态码，必须原样透传。
+	// 否则“券已被其他订单锁定”这类业务冲突会被压成 Internal，网关只能回 500，
+	// 前端就分不清“券被占用”和“服务炸了”。
+	if _, isStatus := status.FromError(err); isStatus {
+		return err
+	}
 	switch {
 	case errors.Is(err, domain.ErrUnauthorized):
 		return status.Error(codes.Unauthenticated, "authentication required")

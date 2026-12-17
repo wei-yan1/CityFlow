@@ -61,6 +61,9 @@ func (q *queueRecorder) ForgetRiderIfEmpty(_ context.Context, riderID string) (b
 func (q *queueRecorder) AcquireArchiverLock(context.Context, time.Duration) (string, bool, error) {
 	return "", false, nil
 }
+func (q *queueRecorder) RenewArchiverLock(context.Context, string, time.Duration) (bool, error) {
+	return true, nil
+}
 func (q *queueRecorder) ReleaseArchiverLock(context.Context, string) error { return nil }
 
 func trackBatchMessage(t *testing.T, riderID string) messaging.Message {

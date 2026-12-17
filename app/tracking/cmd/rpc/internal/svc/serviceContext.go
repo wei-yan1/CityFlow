@@ -213,7 +213,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		log.Printf("warning: trajectory MQ archive is disabled (rabbitmq=%t, redis=%t, mysql=%t)", mqURL != "", trackQueue != nil, trackArchive != nil)
 	}
 
-	statusCache := authn.NewStatusCache(5*time.Second, func(ctx context.Context, subject, token string) (bool, error) {
+	statusCache := authn.NewStatusCacheWithOptions(authn.StatusCacheOptions{TTL: time.Minute, CheckTimeout: 500 * time.Millisecond, FailureBackoff: 250 * time.Millisecond}, func(ctx context.Context, subject, token string) (bool, error) {
 		if identityClient == nil {
 			return false, errors.New("identity verifier unavailable")
 		}

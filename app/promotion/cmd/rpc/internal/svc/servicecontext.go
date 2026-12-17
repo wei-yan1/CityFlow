@@ -16,6 +16,7 @@ import (
 	"cityflow/app/promotion/internal/application/promotionapp"
 	"cityflow/internal/platform/authn"
 	"cityflow/internal/platform/cache"
+	"cityflow/internal/platform/lock"
 	platformmysql "cityflow/internal/platform/mysql"
 	"cityflow/internal/platform/xxljob"
 )
@@ -51,6 +52,11 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	store := promotionadapter.New(db)
 	service := promotionapp.New(store)
 
+	claimLockEnabled := c.ClaimLockEnabled
+	if raw := strings.ToLower(strings.TrimSpace(os.Getenv("PROMOTION_CLAIM_LOCK_ENABLED"))); raw != "" {
+		claimLockEnabled = raw == "1" || raw == "true" || raw == "yes"
+	}
+
 	// Redis 是可选加速层：配置了就必须能连上；连不上只降级，不阻断整个领券服务。
 	var redisCache *cache.Redis
 	var couponCache *promotionredis.Cache
@@ -83,6 +89,16 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		} else {
 			couponCache = promotionredis.New(redisCache.Client())
 			service = service.WithGate(couponCache)
+			// 同步领券的互斥锁与缓存共用同一个 Redis。锁只降低同一用户的事务
+			// 冲突；Redis 不可用时整段被跳过，领券降级为纯 DB 约束，仍然正确。
+			if claimLockEnabled {
+				service = service.WithClaimLock(
+					lock.NewRedis(redisCache.Client()),
+					time.Duration(c.ClaimLockTTLMS)*time.Millisecond,
+					time.Duration(c.ClaimLockWaitMS)*time.Millisecond,
+				)
+				log.Printf("promotion claim lock enabled ttl=%dms wait=%dms", c.ClaimLockTTLMS, c.ClaimLockWaitMS)
+			}
 		}
 	}
 

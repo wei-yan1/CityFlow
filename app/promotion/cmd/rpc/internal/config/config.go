@@ -26,4 +26,10 @@ type Config struct {
 	ClaimGroup              string `json:",default=promotion-claim"`
 	ClaimResultTTLSeconds   int    `json:",default=86400"`
 	ClaimReclaimIdleSeconds int    `json:",default=30"`
+
+	// 同步领券链路按 (user, coupon) 粒度加 Redis 互斥锁，只降低同一用户的
+	// 并发事务冲突，正确性仍由数据库唯一键与条件 UPDATE 保证。
+	ClaimLockEnabled bool `json:",default=true"`
+	ClaimLockTTLMS   int  `json:",default=3000"`
+	ClaimLockWaitMS  int  `json:",default=200"`
 }

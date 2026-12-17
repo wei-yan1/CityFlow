@@ -516,8 +516,10 @@ func NewGetTaskInternalLogic(ctx context.Context, s *svc.ServiceContext) *GetTas
 	return &GetTaskInternalLogic{newRiderBase(ctx, s)}
 }
 func (l *GetTaskInternalLogic) GetTaskInternal(in *task.IdRequest) (*task.JsonReply, error) {
-	if _, err := claims(l.ctx); err != nil {
-		return nil, err
+	if !authn.IsPaymentWorker(l.ctx) {
+		if _, err := claims(l.ctx); err != nil {
+			return nil, err
+		}
 	}
 	out, err := l.svcCtx.Tasks.Get(l.ctx, in.GetId())
 	if err != nil {

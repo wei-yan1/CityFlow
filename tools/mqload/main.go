@@ -89,16 +89,18 @@ func main() {
 
 	dotenv := readDotEnv(*envFile)
 	if *rabbitURL == "" {
-		*rabbitURL = firstNonEmpty(os.Getenv("RABBITMQ_URL"), dotenv["RABBITMQ_URL"])
+		*rabbitURL = firstNonEmpty(os.Getenv("CITYFLOW_MQ_URL"), dotenv["CITYFLOW_MQ_URL"],
+			os.Getenv("RABBITMQ_URL"), dotenv["RABBITMQ_URL"])
 	}
+	isKafka := mq.IsKafka(*rabbitURL)
 	if *management == "" {
 		*management = firstNonEmpty(os.Getenv("RABBITMQ_MANAGEMENT_URL"), dotenv["RABBITMQ_MANAGEMENT_URL"], "http://127.0.0.1:15673")
 	}
 	if strings.TrimSpace(*rabbitURL) == "" {
-		log.Fatal("RABBITMQ_URL is required (-rabbitmq-url or .env)")
+		log.Fatal("CITYFLOW_MQ_URL or RABBITMQ_URL is required (-rabbitmq-url or .env)")
 	}
-	if strings.TrimSpace(*management) == "" {
-		log.Fatal("RABBITMQ_MANAGEMENT_URL is required (-management-url or .env)")
+	if !isKafka && strings.TrimSpace(*management) == "" {
+		log.Fatal("RABBITMQ_MANAGEMENT_URL is required for the rabbitmq backend")
 	}
 	if *dsn == "" {
 		*dsn = firstNonEmpty(os.Getenv("PAYMENT_DATABASE_DSN"), dotenv["PAYMENT_DATABASE_DSN"])
@@ -112,6 +114,9 @@ func main() {
 		db = opened
 		defer db.Close()
 	} else {
+		if isKafka {
+			log.Fatal("kafka backend has no queue depth: pass -payment-dsn so drain completion can be read from the inbox table")
+		}
 		fmt.Fprintln(os.Stderr, "warning: PAYMENT_DATABASE_DSN is empty; falling back to RabbitMQ depth only (drain time may be stale)")
 	}
 	runID := fmt.Sprintf("%d", time.Now().UnixNano())
@@ -129,11 +134,19 @@ func main() {
 
 	vhost, auth := parseAMQP(*rabbitURL)
 	client := &http.Client{Timeout: 5 * time.Second}
-	baseline, err := fetchQueue(client, *management, vhost, *queue, auth)
+	// Kafka 没有“队列深度”这个概念：消费进度是 offset，也没有 management API。
+	// 统一成一个读深度的闭包，Kafka 下恒为空，排水判断交给 inbox 行数。
+	readDepth := func() (queueInfo, error) {
+		if isKafka {
+			return queueInfo{}, nil
+		}
+		return fetchQueue(client, *management, vhost, *queue, auth)
+	}
+	baseline, err := readDepth()
 	if err != nil {
 		log.Fatalf("read baseline queue: %v", err)
 	}
-	if baseline.Consumers == 0 {
+	if !isKafka && baseline.Consumers == 0 {
 		log.Fatalf("queue %s has 0 consumers; start the Payment service first", *queue)
 	}
 	if baseline.MessagesReady > 0 || baseline.MessagesUnacknowledged > 0 {
@@ -191,29 +204,24 @@ func main() {
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "inbox wait: %v\n", err)
 		}
-		// Management API queue depth can trail the broker by a few seconds; wait
-		// for an empty queue so the final report is not internally contradictory
-		// (all inbox rows processed while "ready" still shows a backlog).
-		info, err = waitQueueEmpty(client, *management, vhost, *queue, auth, 15*time.Second)
+	}
+	// 两种 broker 都靠这个循环确认“排空”：Kafka 下 readDepth 恒为 0，
+	// 真正的完成信号来自上面的 inbox 行数；RabbitMQ 下管理 API 可能滞后
+	// 几秒，循环到空可以避免“inbox 全处理完但 ready 仍显示积压”的矛盾报告。
+	for {
+		info, err = readDepth()
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "queue settle: %v\n", err)
+			log.Fatalf("read queue during drain: %v", err)
 		}
-	} else {
-		for {
-			info, err = fetchQueue(client, *management, vhost, *queue, auth)
-			if err != nil {
-				log.Fatalf("read queue during drain: %v", err)
-			}
-			if info.MessagesReady == 0 && info.MessagesUnacknowledged == 0 {
-				break
-			}
-			if time.Now().After(deadline) {
-				fmt.Fprintf(os.Stderr, "timeout: ready=%d unacked=%d consumers=%d\n",
-					info.MessagesReady, info.MessagesUnacknowledged, info.Consumers)
-				break
-			}
-			time.Sleep(500 * time.Millisecond)
+		if info.MessagesReady == 0 && info.MessagesUnacknowledged == 0 {
+			break
 		}
+		if time.Now().After(deadline) {
+			fmt.Fprintf(os.Stderr, "timeout: ready=%d unacked=%d consumers=%d\n",
+				info.MessagesReady, info.MessagesUnacknowledged, info.Consumers)
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
 	drainDuration := time.Since(drainStart)
 	wallDuration := time.Since(start)
@@ -261,25 +269,6 @@ func main() {
 	}
 	if db == nil && (info.MessagesReady > 0 || info.MessagesUnacknowledged > 0) {
 		os.Exit(1)
-	}
-}
-
-func waitQueueEmpty(client *http.Client, baseURL, vhost, queue, auth string, timeout time.Duration) (queueInfo, error) {
-	deadline := time.Now().Add(timeout)
-	var info queueInfo
-	var err error
-	for {
-		info, err = fetchQueue(client, baseURL, vhost, queue, auth)
-		if err != nil {
-			return info, err
-		}
-		if info.MessagesReady == 0 && info.MessagesUnacknowledged == 0 {
-			return info, nil
-		}
-		if time.Now().After(deadline) {
-			return info, fmt.Errorf("queue still has ready=%d unacked=%d", info.MessagesReady, info.MessagesUnacknowledged)
-		}
-		time.Sleep(500 * time.Millisecond)
 	}
 }
 

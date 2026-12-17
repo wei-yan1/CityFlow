@@ -15,6 +15,7 @@ type Positions struct {
 func NewPositions() *Positions {
 	return &Positions{listeners: make(map[string]map[chan location.Position]struct{})}
 }
+
 func (b *Positions) Publish(p location.Position) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

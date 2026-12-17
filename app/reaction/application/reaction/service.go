@@ -63,6 +63,10 @@ type SetResult struct {
 	Count  int64
 }
 
+// 【点赞链路 3/5 · 应用层】
+// 这层基本只是校验加转发：target_type/kind 白名单、target_id 长度、userID 非空。
+// 真正的“点赞/取消 + 计数”在 store.Set 的那条 Lua 里一次完成，这里没有读-改-写，也没有加锁。
+// 所以同一用户狂点同一个赞不会出现计数漂移：结果由 Lua 里 SADD/SREM 的返回值决定。
 func (s *Service) Set(ctx context.Context, targetType, targetID, userID, kind string, active bool) (SetResult, error) {
 	targetType = strings.TrimSpace(targetType)
 	targetID = strings.TrimSpace(targetID)
@@ -123,6 +127,10 @@ func (s *Service) ListMine(ctx context.Context, userID, kind, targetType, cursor
 // batch per target type to like.record.topic. A failed publish requeues the
 // batch; duplicate batches are safe because content services assign absolute
 // counts rather than incrementing.
+// 【点赞链路 5/5 · 异步投影】
+// 点赞的“落地”不在请求链路上：RunProjector 定时把 ZSET 里的绝对计数批量取走（ZPopMin），
+// 发到 like.record.topic，让内容服务按绝对值覆盖自己的计数——不是 +1/-1 的增量。
+// 发失败会 requeue 回 ZSET（requeueScript），重复投递也安全，因为下游是覆盖写。
 func (s *Service) RunProjector(ctx context.Context, targetTypes []string, publisher Publisher, interval time.Duration, batchSize int64) {
 	if publisher == nil {
 		log.Printf("reaction projector disabled: RabbitMQ publisher is not configured")

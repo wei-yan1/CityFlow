@@ -49,6 +49,10 @@ func grpcError(err error) error {
 	if err == nil {
 		return nil
 	}
+	// 下游 RPC 的错误已经带状态码，透传它，别把业务冲突压成 Internal。
+	if _, isStatus := status.FromError(err); isStatus {
+		return err
+	}
 	switch {
 	case errors.Is(err, domain.ErrUnauthorized):
 		return status.Error(codes.Unauthenticated, "authentication required")

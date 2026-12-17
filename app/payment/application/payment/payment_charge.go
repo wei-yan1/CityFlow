@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"cityflow/internal/common/domain"
+	"cityflow/internal/platform/lock"
 
 	"cityflow/app/payment/domain/payment"
 )
@@ -64,23 +65,11 @@ func (s *PaymentService) CreateCharge(ctx context.Context, input CreateChargeInp
 
 	order := reuse
 	if order == nil {
-		if quote != nil {
-			// Reserve the claim only once we know a new order is needed. The
-			// lock prevents the same coupon being spent in two browser tabs.
-			locked, lockErr := s.coupons.LockForTask(ctx, input.PayerID, quote.ClaimID, item.ID)
-			if lockErr != nil {
-				return nil, lockErr
-			}
-			quote = locked
-			amount = locked.PayableAmountFen
+		created, createErr := s.createOrderLocked(ctx, item, provider, amount, input, now, quote)
+		if createErr != nil {
+			return nil, createErr
 		}
-		order, err = s.newOrder(ctx, item, provider, amount, input.IdempotencyKey, now, quote)
-		if err != nil {
-			if quote != nil {
-				s.coupons.Release(ctx, quote.ClaimID, item.ID)
-			}
-			return nil, err
-		}
+		order = created
 	}
 
 	charge, err := gateway.Precreate(ctx, payment.ChargeRequest{
@@ -92,7 +81,9 @@ func (s *PaymentService) CreateCharge(ctx context.Context, input CreateChargeInp
 		if _, markErr := s.orders.MarkPaymentFailed(ctx, order.ID, paymentFailure(err)); markErr != nil {
 			log.Printf("warning: mark payment %s failed: %v", order.ID, markErr)
 		}
-		s.releaseCoupon(ctx, order)
+		if releaseErr := s.releaseCouponAndClear(ctx, order); releaseErr != nil {
+			log.Printf("warning: release coupon for failed payment %s: %v", order.ID, releaseErr)
+		}
 		return nil, fmt.Errorf("%w: 创建支付失败: %v", domain.ErrUnavailable, err)
 	}
 	expiresAt := charge.ExpiresAt
@@ -158,11 +149,37 @@ func (s *PaymentService) closeProviderOrder(ctx context.Context, gateway payment
 			return fmt.Errorf("%w: 关闭原支付单失败，请稍后重试: %v", domain.ErrUnavailable, err)
 		}
 	}
-	if _, err := s.orders.ClosePaymentOrder(ctx, order.ID); err != nil && !errors.Is(err, domain.ErrConflict) {
-		return err
+	return s.closeLocalAndRelease(ctx, order)
+}
+
+// closeLocalAndRelease only releases the coupon after the local order is
+// confirmed CLOSED. Closing races with a provider payment success: when the CAS
+// reports a conflict, the absolute source of truth is the reloaded local state.
+// A PAID order must never release the claim.
+func (s *PaymentService) closeLocalAndRelease(ctx context.Context, order *payment.PaymentOrder) error {
+	closed, err := s.orders.ClosePaymentOrder(ctx, order.ID)
+	if err != nil {
+		if !errors.Is(err, domain.ErrConflict) {
+			return err
+		}
+		current, loadErr := s.orders.PaymentOrder(ctx, order.ID)
+		if loadErr != nil {
+			return loadErr
+		}
+		switch current.Status {
+		case payment.PaymentClosed, payment.PaymentFailed:
+			return s.releaseCouponAndClear(ctx, current)
+		case payment.PaymentRefunded:
+			return s.completeRefund(ctx, current)
+		case payment.PaymentPaid, payment.PaymentRefundPending, payment.PaymentRefundFailed:
+			// The provider won the close race. Keep the claim locked/used; the
+			// paid or refunded path owns any later release.
+			return nil
+		default:
+			return err
+		}
 	}
-	s.releaseCoupon(ctx, order)
-	return nil
+	return s.releaseCouponAndClear(ctx, closed)
 }
 
 // afterClosedCharge re-reads the order because a callback may have won the
@@ -182,6 +199,62 @@ func (s *PaymentService) afterClosedCharge(ctx context.Context, previous *paymen
 	default:
 		return nil, nil, nil
 	}
+}
+
+// createChargeLockKey 的粒度是 (payer, task)：同一付款人对同一任务重复点才互斥，
+// 不同用户、不同任务之间完全不打扰。
+func createChargeLockKey(payerID, taskID string) string {
+	return "pay:create:lock:" + taskID + ":" + payerID
+}
+
+// createOrderLocked 在按 (payer, task) 粒度的互斥下完成“锁券 + 建单”。
+//
+// 这把锁不保证“同一任务只有一张活跃支付单”——那是 payment_orders.active_task_id
+// 唯一索引的职责。锁的作用只是把同一用户对同一任务的并发点击排在数据库前面，
+// 减少唯一键冲突导致的事务回滚与错误响应。
+//
+// 实现用 MySQL 租约而不是 Redis：Payment 至今没有 Redis 依赖，为了一次冲突回滚
+// 引入新存储并不划算。同一个 lock.With 模板，换个实现即可。
+func (s *PaymentService) createOrderLocked(ctx context.Context, item *TaskView, provider string, amount int64, input CreateChargeInput, now time.Time, quote *CouponQuote) (*payment.PaymentOrder, error) {
+	var order *payment.PaymentOrder
+	err := lock.With(ctx, s.locker, createChargeLockKey(input.PayerID, item.ID), s.lockTTL, s.lockWait,
+		func(ctx context.Context) error {
+			locked := quote
+			current := amount
+			if locked != nil {
+				// 只有在确定要建新单时才锁券，避免复用时白白占用。
+				verified, lockErr := s.coupons.LockForTask(ctx, input.PayerID, locked.ClaimID, item.ID)
+				if lockErr != nil {
+					return lockErr
+				}
+				locked = verified
+				current = verified.PayableAmountFen
+			}
+			created, createErr := s.newOrder(ctx, item, provider, current, input.IdempotencyKey, now, locked)
+			if createErr != nil {
+				if locked != nil {
+					if releaseErr := s.releaseCoupon(ctx, locked.ClaimID, item.ID); releaseErr != nil {
+						log.Printf("warning: release coupon %s after order failure: %v", locked.ClaimID, releaseErr)
+					}
+				}
+				return createErr
+			}
+			order = created
+			return nil
+		})
+	if err != nil {
+		if errors.Is(err, lock.ErrBusy) {
+			// 并发点击时前一个请求可能刚刚建好单，回读一次：用户应当拿到同一张
+			// 支付单，而不是一条“正在创建”的错误。只有确实还在建才提示重试。
+			if current, loadErr := s.orders.PaymentOrderByTask(ctx, item.ID); loadErr == nil &&
+				current.Status == payment.PaymentPending {
+				return current, nil
+			}
+			return nil, fmt.Errorf("%w: 支付单正在创建，请稍后重试", domain.ErrConflict)
+		}
+		return nil, err
+	}
+	return order, nil
 }
 
 func (s *PaymentService) newOrder(ctx context.Context, item *TaskView, provider string, amount int64, idempotencyKey string, now time.Time, quote *CouponQuote) (*payment.PaymentOrder, error) {
@@ -233,16 +306,62 @@ func (s *PaymentService) noteCouponUsed(ctx context.Context, order *payment.Paym
 	if s.coupons == nil || order == nil || strings.TrimSpace(order.CouponClaimID) == "" {
 		return
 	}
-	if err := s.coupons.MarkUsed(ctx, order.CouponClaimID, order.TaskID, order.ID, order.DiscountFen); err != nil {
+	if err := s.coupons.MarkUsed(ctx, order.PayerID, order.CouponClaimID, order.TaskID, order.ID, order.DiscountFen); err != nil {
 		log.Printf("warning: mark coupon %s used for payment %s: %v", order.CouponClaimID, order.ID, err)
 	}
 }
 
-func (s *PaymentService) releaseCoupon(ctx context.Context, order *payment.PaymentOrder) {
-	if s.coupons == nil || order == nil || strings.TrimSpace(order.CouponClaimID) == "" {
-		return
+func (s *PaymentService) releaseCoupon(ctx context.Context, claimID, taskID string) error {
+	if s.coupons == nil || strings.TrimSpace(claimID) == "" {
+		return nil
 	}
-	s.coupons.Release(ctx, order.CouponClaimID, order.TaskID)
+	if err := s.coupons.Release(ctx, claimID, taskID); err != nil {
+		return fmt.Errorf("release coupon %s for task %s: %w", claimID, taskID, err)
+	}
+	return nil
+}
+
+// releaseCouponAndClear makes the local coupon_claim_id snapshot a retry handle,
+// not a permanent record of coupon ownership. Money/audit facts stay on the
+// payment order (discount_fen/provider_order_no); Promotion remains the sole
+// owner of the claim lifecycle. Clearing is best-effort because a failed clear
+// only leaves the reconciliation scan one extra idempotent release to retry.
+func (s *PaymentService) releaseCouponAndClear(ctx context.Context, order *payment.PaymentOrder) error {
+	if order == nil {
+		return nil
+	}
+	if err := s.releaseCoupon(ctx, order.CouponClaimID, order.TaskID); err != nil {
+		return err
+	}
+	if strings.TrimSpace(order.CouponClaimID) == "" {
+		return nil
+	}
+	if err := s.orders.ClearCouponClaim(ctx, order.ID); err != nil {
+		log.Printf("warning: clear released coupon snapshot on payment %s: %v", order.ID, err)
+	}
+	return nil
+}
+
+// completeRefund is the single transition to REFUNDED. Every callback, sync and
+// reconciliation path uses it so the claim is released no matter which route
+// observed the refund first. Release is idempotent, and a conflict is re-read:
+// REFUNDED means the money is back and only the coupon cleanup may remain.
+func (s *PaymentService) completeRefund(ctx context.Context, order *payment.PaymentOrder) error {
+	refunded, err := s.orders.MarkPaymentRefunded(ctx, order.ID)
+	if err != nil {
+		if !errors.Is(err, domain.ErrConflict) {
+			return err
+		}
+		current, loadErr := s.orders.PaymentOrder(ctx, order.ID)
+		if loadErr != nil {
+			return loadErr
+		}
+		if current.Status != payment.PaymentRefunded {
+			return err
+		}
+		refunded = current
+	}
+	return s.releaseCouponAndClear(ctx, refunded)
 }
 
 func paymentSubject(item *TaskView) string {

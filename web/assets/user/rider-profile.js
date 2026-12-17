@@ -66,6 +66,10 @@
     } catch (error) { notice('骑手资料加载失败，请稍后重试。'); }
   }
 
+  // 【点赞链路 1/5 · 前端】
+  // 请求里只带一个“我要变成什么状态”（active = 当前状态的取反），不带计数。
+  // 按钮显示完全由服务端返回决定：result.active 决定“赞/已赞”，result.count 是 Redis SCARD 的真实值。
+  // 所以前端连点不会把数字点乱，也不会自己 +1 —— 它没有本地计数器。
   $('#profileReviews').addEventListener('click', async event => {
     const reviewLike = event.target.closest('[data-rider-review-like]');
     const comments = event.target.closest('[data-rider-comments]');

@@ -14,9 +14,11 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"cityflow/app/identity/domain/user"
 	"cityflow/app/identity/repository"
+	"cityflow/internal/common/contract"
 	"cityflow/internal/common/domain"
 	platformmysql "cityflow/internal/platform/mysql"
 	"cityflow/internal/security"
@@ -209,14 +211,45 @@ func (s *Store) UpdateUser(ctx context.Context, id string, request user.UpdateRe
 }
 
 func (s *Store) SetUserStatus(ctx context.Context, id, status string) (*user.User, error) {
-	result := s.db.ORM.WithContext(ctx).Model(&userRecord{}).Where("id = ?", id).Update("status", status)
-	if result.Error != nil {
-		return nil, result.Error
+	id = strings.TrimSpace(id)
+	status = strings.ToUpper(strings.TrimSpace(status))
+	if id == "" || status == "" {
+		return nil, domain.ErrInvalidRequest
 	}
-	if result.RowsAffected == 0 {
-		if _, err := s.GetUser(ctx, id); err != nil {
-			return nil, err
+	err := s.db.ORM.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current userRecord
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).Take(&current).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domain.ErrNotFound
+			}
+			return fmt.Errorf("load account before status change: %w", err)
 		}
+		if current.Status == status {
+			return nil
+		}
+		if err := tx.Model(&userRecord{}).Where("id = ?", id).Update("status", status).Error; err != nil {
+			return fmt.Errorf("update account status: %w", err)
+		}
+		payload, err := json.Marshal(contract.AccountStatusChangedEvent{UserID: id, Status: status})
+		if err != nil {
+			return fmt.Errorf("encode account status event: %w", err)
+		}
+		eventID, err := newUUID()
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		event := outboxRecord{
+			ID: eventID, EventType: contract.AccountStatusChangedEventType, AggregateID: id,
+			Payload: string(payload), Status: "PENDING", AvailableAt: now, CreatedAt: now,
+		}
+		if err := tx.Table(identityOutboxTable).Create(&event).Error; err != nil {
+			return fmt.Errorf("write account status outbox: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return s.GetUser(ctx, id)
 }

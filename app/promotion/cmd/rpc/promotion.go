@@ -52,9 +52,10 @@ func main() {
 			reflection.Register(grpcServer)
 		}
 	})
-	s.AddUnaryInterceptors(authn.UnaryServerInterceptor(ctx.Secret, func(_ context.Context, subject, _ string) (bool, error) {
+	userAuth := authn.UnaryServerInterceptor(ctx.Secret, func(_ context.Context, subject, _ string) (bool, error) {
 		return subject != "", nil
-	}, "/promotion.Promotion/Health"))
+	}, "/promotion.Promotion/Health")
+	s.AddUnaryInterceptors(authn.PaymentWorkerAuth(ctx.Secret, userAuth, "/promotion.Promotion/Release"))
 	defer s.Stop()
 
 	fmt.Printf("Starting promotion rpc server at %s...\n", c.ListenOn)

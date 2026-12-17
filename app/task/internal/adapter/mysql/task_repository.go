@@ -195,6 +195,12 @@ func (s *Store) Update(ctx context.Context, id string, request task.UpdateReques
 	return s.Get(ctx, id)
 }
 
+// 【抢单链路 5/5 · MySQL】
+// 抢单的裁决点就在这一条 UPDATE：WHERE id = ? AND status = 'OPEN' 就是 CAS。
+// RowsAffected == 0 说明已经被别人改走（或任务不存在），直接报 ErrConflict，前端看到 409。
+// 不用分布式锁：锁的生命周期就是这个事务，没有超时、续期、误删锁的问题；
+// 代价是同一行任务上的写会排队，所以抢单吞吐 = 1 / 单事务耗时。
+// 下面那句 FOR UPDATE 锁住骑手行，是在锁内复查“同时接单上限”——两个并发抢单可能都通过应用层检查。
 func (s *Store) Claim(ctx context.Context, id, workerID string) (*task.Task, error) {
 	err := s.db.ORM.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		result := tx.Model(&taskRecord{}).Where("id = ? AND status = ?", id, task.StatusOpen).Updates(map[string]any{

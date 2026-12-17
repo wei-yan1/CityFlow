@@ -99,17 +99,39 @@ func (a *TrackArchiver) flush(ctx context.Context) error {
 	if batchSize <= 0 {
 		batchSize = 100
 	}
+	// 一轮 flush 的耗时取决于骑手数量，锁必须自己续期；
+	// 靠把 TTL 调大只是把失效点往后推，遇到大促一样会撞上。
+	renewEvery := lockTTL / 3
+	if renewEvery <= 0 {
+		renewEvery = time.Second
+	}
+	lastRenew := time.Now()
 	for _, riderID := range riders {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
+		if time.Since(lastRenew) >= renewEvery {
+			renewed, renewErr := a.Queue.RenewArchiverLock(ctx, token, lockTTL)
+			if renewErr != nil {
+				return fmt.Errorf("renew archiver lock: %w", renewErr)
+			}
+			if !renewed {
+				// 锁已经被别的实例接管，立刻收手，避免两个实例同时推进 cursor。
+				log.Printf("track archiver: lock lost, stop this round")
+				return nil
+			}
+			lastRenew = time.Now()
+		}
+		// 单个骑手出错只跳过它自己：一条坏数据不该把排在后面的骑手全部饿死。
 		cursor, err := a.Queue.TrackCursor(ctx, riderID)
 		if err != nil {
-			return fmt.Errorf("read cursor for %s: %w", riderID, err)
+			log.Printf("track archiver: read cursor for %s: %v", riderID, err)
+			continue
 		}
 		cursor, err = a.rewindStaleCursor(ctx, riderID, cursor)
 		if err != nil {
-			return fmt.Errorf("rewind cursor for %s: %w", riderID, err)
+			log.Printf("track archiver: rewind cursor for %s: %v", riderID, err)
+			continue
 		}
 		batch, err := a.Queue.PendingTrackBatch(ctx, riderID, cursor, batchSize)
 		if err != nil {
@@ -122,17 +144,21 @@ func (a *TrackArchiver) flush(ctx context.Context) error {
 		}
 		payload, err := json.Marshal(TrackBatchPayload{RiderID: riderID, Points: batchPoints(batch)})
 		if err != nil {
-			return fmt.Errorf("encode batch for %s: %w", riderID, err)
+			log.Printf("track archiver: encode batch for %s: %v", riderID, err)
+			continue
 		}
 		messageID := fmt.Sprintf("track.batch:%s:%d-%d", riderID, batch.Points[0].ID, batch.LastVersion)
 		if err := a.Publisher.Publish(ctx, messaging.Message{
 			ID: messageID, Type: TrackArchiveTopic, AggregateID: riderID,
 			Payload: payload, OccurredAt: time.Now().UTC(),
 		}); err != nil {
+			// 发布失败通常意味着 broker 整体不可用，继续遍历只会刷一串同样的错误，
+			// 所以这一种失败仍然中断整轮；单骑手的数据问题走上面的 continue。
 			return fmt.Errorf("publish batch for %s: %w", riderID, err)
 		}
 		if err := a.Queue.SetTrackCursor(ctx, riderID, batch.LastVersion); err != nil {
-			return fmt.Errorf("advance cursor for %s: %w", riderID, err)
+			log.Printf("track archiver: advance cursor for %s: %v", riderID, err)
+			continue
 		}
 	}
 	return nil

@@ -12,6 +12,7 @@ import (
 	"cityflow/app/gateway/cmd/api/internal/handler"
 	"cityflow/app/gateway/cmd/api/internal/middleware"
 	"cityflow/app/gateway/cmd/api/internal/svc"
+	"cityflow/internal/platform/authn"
 	"cityflow/internal/platform/rpckit"
 
 	"github.com/joho/godotenv"
@@ -36,6 +37,13 @@ func main() {
 	if err != nil {
 		log.Fatalf("gateway bootstrap: %v", err)
 	}
+	eventCtx, stopEvents := context.WithCancel(context.Background())
+	defer stopEvents()
+	go func() {
+		if err := authn.RunStatusInvalidations(eventCtx, serviceContext.Status, c.RabbitMQURL); err != nil && eventCtx.Err() == nil {
+			log.Printf("gateway auth invalidation consumer: %v", err)
+		}
+	}()
 
 	// The public edge must not bind until Identity, Task, Discovery, Payment and
 	// Tracking are all answering health RPCs. This prevents a partially started

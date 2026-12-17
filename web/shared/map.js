@@ -56,7 +56,23 @@ window.CityFlowMapReady = (async () => {
   const versions = new Map();
   let socket = null, reconnectTimer = null, shareTimer = null, pollTimer = null;
   let selectedTask = '', streamGeneration = 0, streamRevision = 0, sharing = false, shareGeneration = 0, disposed = false, loading = false, fitted = false, followRider = false;
+  // A task-detail page asks for an isolated task scope. The dashboard leaves
+  // this empty and deliberately shows all task markers.
+  let isolatedTask = '';
   let activeTasks = [];
+  const taskTrackable = task => Boolean(task && task.worker_id && ['CLAIMED', 'ARRIVED', 'PROCESSING'].includes(task.status));
+  const taskEndMessage = task => {
+    if (!task) return '任务已结束，位置跟踪已停止。';
+    if (task.status === 'OPEN') return '等待骑手接单，暂无位置。';
+    if (task.status === 'COMPLETED') return '任务已完成，位置跟踪已停止。';
+    if (task.status === 'CANCELLED') return '任务已取消，位置跟踪已停止。';
+    return '当前位置不可用。';
+  };
+  const removeTaskMarkers = keepTaskID => {
+    for (const id of markers.keys()) {
+      if (id.startsWith('task:') && (!keepTaskID || !id.startsWith(`task:${keepTaskID}:`))) remove(id);
+    }
+  };
   let trackedRiderPosition = null;
   let lastMerchantLoad = 0, viewportTimer, viewportController, viewportGeneration = 0;
   const selector = document.querySelector('#trackedTask');
@@ -310,21 +326,28 @@ window.CityFlowMapReady = (async () => {
     if (loading || disposed) return;
     loading = true;
     try {
-      const result = await api('/api/v1/tasks?limit=100&offset=0');
-      if (disposed) return;
-      const tasks = [...(result.data || [])];
-      // A task falling outside the first page is not evidence that it ended.
-      const selectedID = selectedTask;
-      if (selectedID && !tasks.some(task => task.id === selectedID)) {
-        try {
-          const current = await api(`/api/v1/tasks/${encodeURIComponent(selectedID)}`);
-          if (disposed) return;
-          if (selectedTask === selectedID) tasks.push(current);
-        } catch (error) {
-          if (![403, 404].includes(error.status)) {
-            const previous = activeTasks.find(task => task.id === selectedID);
-            if (previous && selectedTask === selectedID) tasks.push(previous);
-            message('任务状态刷新失败，请稍后重试。');
+      let tasks;
+      if (isolatedTask) {
+        // Task detail must never hydrate unrelated tasks or merchants. A single
+        // task read also keeps authorization and lifecycle semantics on the
+        // server instead of filtering a list in the browser.
+        tasks = [await api(`/api/v1/tasks/${encodeURIComponent(isolatedTask)}`)];
+      } else {
+        const result = await api('/api/v1/tasks?limit=100&offset=0');
+        tasks = [...(result.data || [])];
+        // A task falling outside the first page is not evidence that it ended.
+        const selectedID = selectedTask;
+        if (selectedID && !tasks.some(task => task.id === selectedID)) {
+          try {
+            const current = await api(`/api/v1/tasks/${encodeURIComponent(selectedID)}`);
+            if (disposed) return;
+            if (selectedTask === selectedID) tasks.push(current);
+          } catch (error) {
+            if (![403, 404].includes(error.status)) {
+              const previous = activeTasks.find(task => task.id === selectedID);
+              if (previous && selectedTask === selectedID) tasks.push(previous);
+              message('任务状态刷新失败，请稍后重试。');
+            }
           }
         }
       }
@@ -339,14 +362,25 @@ window.CityFlowMapReady = (async () => {
       }
       for (const key of markers.keys()) if (key.startsWith('task:') && !ids.has(key)) remove(key);
       if(account.role==='USER'&&selectedTask){const selected=tasks.find(task=>task.id===selectedTask);if(selected)window.CityFlowRenderTrackingDetails?.(selectedTask,selected)}
-      activeTasks = tasks.filter(task => task.worker_id && ['CLAIMED', 'ARRIVED', 'PROCESSING'].includes(task.status));
+      activeTasks = tasks.filter(taskTrackable);
       services.updateTasks(tasks);
       history.updateTasks(tasks);
       selector.innerHTML = '<option value="">选择已接单的任务</option>' + activeTasks.map(task => `<option value="${esc(task.id)}">${esc(task.title)}</option>`).join('');
-      if (selectedTask && !activeTasks.some(task => task.id === selectedTask)) { selectedTask = ''; setFollow(false); followButton.disabled = true; stopStream(); message('任务已结束，位置跟踪已停止。'); }
-      selector.value = selectedTask;
-      if (Date.now() - lastMerchantLoad > 30000) scheduleViewport();
-      if (account.role === 'ADMIN') {
+      const selected = tasks.find(task => task.id === selectedTask);
+      if (selectedTask && !activeTasks.some(task => task.id === selectedTask)) {
+        if (!isolatedTask) selectedTask = '';
+        setFollow(false); followButton.disabled = true; stopStream();
+        message(taskEndMessage(selected));
+      } else if (selectedTask && isolatedTask && !socket) {
+        // A detail page opened before the rider claimed can start streaming as
+        // soon as the five-second refresh observes a trackable worker.
+        startStream(selectedTask);
+      }
+      selector.value = activeTasks.some(task => task.id === selectedTask) ? selectedTask : '';
+      if (isolatedTask) {
+        for (const id of markers.keys()) if (id.startsWith('shop:')) remove(id);
+      } else if (Date.now() - lastMerchantLoad > 30000) scheduleViewport();
+      if (!isolatedTask && account.role === 'ADMIN') {
         const center = map.getCenter();
         const riders = await api(`/api/v1/platform/rider-locations?latitude=${center.lat}&longitude=${center.lng}&radius_meters=50000&limit=100`);
         if (disposed) return;
@@ -360,6 +394,11 @@ window.CityFlowMapReady = (async () => {
   const viewportStatus = document.createElement('p'); viewportStatus.className = 'map-viewport-status'; viewportStatus.setAttribute('role','status'); host.after(viewportStatus);
   async function refreshViewport() {
     if (disposed) return;
+    if (isolatedTask) {
+      for (const id of markers.keys()) if (id.startsWith('shop:')) remove(id);
+      viewportStatus.textContent = '任务详情仅显示当前任务点位。';
+      return;
+    }
     const current = ++viewportGeneration; viewportController?.abort(); viewportController = new AbortController();
     const bounds = map.getBounds(), west = bounds.getWest(), east = bounds.getEast(), south = bounds.getSouth(), north = bounds.getNorth();
     if (east-west > 8 || north-south > 8 || east <= west) { viewportStatus.textContent = '请放大地图，查看平台商家。'; for (const id of markers.keys()) if (id.startsWith('shop:')) remove(id); return; }
@@ -459,7 +498,20 @@ window.CityFlowMapReady = (async () => {
       const point = await CityFlowLocation.getCurrentPosition({ maximumAge: 0 });
       if (!sharing || disposed || generation !== shareGeneration) return;
       await realLocationLease.publish(point);
-    } catch (error) { if (generation === shareGeneration && !disposed) { positionMessage(`位置共享未成功：${error.message}`); if ([1,'INSECURE_CONTEXT','UNSUPPORTED'].includes(error.code)) { sharing=false;realLocationLease?.release();realLocationLease=null;shareButton.textContent='开始共享位置';shareButton.setAttribute('aria-pressed','false'); } } }
+    } catch (error) {
+      if (generation === shareGeneration && !disposed) {
+        positionMessage(`位置共享未成功：${error.message}`);
+        // Position sharing is a single user action. A timeout or denial must
+        // roll the button back to its real idle state; leaving it on "停止共享"
+        // while reporting failure creates a contradictory UI.
+        sharing = false;
+        clearTimeout(shareTimer);
+        realLocationLease?.release();
+        realLocationLease = null;
+        shareButton.textContent = '开始共享位置';
+        shareButton.setAttribute('aria-pressed', 'false');
+      }
+    }
     finally { if (sharing && !disposed && generation === shareGeneration) shareTimer = setTimeout(() => report(generation), 10000); }
   }
   shareButton?.addEventListener('click', () => {
@@ -474,6 +526,45 @@ window.CityFlowMapReady = (async () => {
   scheduleViewport();
   await refresh();
   if (!disposed) pollTimer = setInterval(refresh, 5000);
-  function selectTask(id,task) {if(!id||!task)return;services.selectTask?.(id);for(const [index,stop] of (task.pickup_stops||[]).entries())if(stop.location)upsert(`task:${id}:pickup:${index}`,stop.location,'pickup',`${task.title} · ${stop.address}`);if(!task.pickup_stops?.length&&task.pickup_location)upsert(`task:${id}:pickup`,task.pickup_location,'pickup',`${task.title} · ${task.pickup}`);if(task.destination_location)upsert(`task:${id}:destination`,task.destination_location,'destination',`${task.title} · ${task.destination}`);if(['COMPLETED','CANCELLED'].includes(task.status)){selector.value='';selector.dispatchEvent(new Event('change'));const hs=document.querySelector('.map-history select');if(hs){if(![...hs.options].some(option=>option.value===id))hs.add(new Option(task.title,id));hs.value=id;document.querySelector('[data-history-load]')?.click()}message('任务已结束。');return}if(![...selector.options].some(option=>option.value===id))selector.add(new Option(task.title,id));selector.value=id;selector.dispatchEvent(new Event('change'));}
+  function selectTask(id, task, options = {}) {
+    if (!id || !task) return;
+    const isolate = Boolean(options.isolate);
+    isolatedTask = isolate ? id : '';
+    if (isolate) {
+      removeTaskMarkers(id);
+      for (const markerID of markers.keys()) if (markerID.startsWith('shop:')) remove(markerID);
+      viewportStatus.textContent = '任务详情仅显示当前任务点位。';
+    }
+    services.selectTask?.(id);
+    for (const [index, stop] of (task.pickup_stops || []).entries()) {
+      if (stop.location) upsert(`task:${id}:pickup:${index}`, stop.location, 'pickup', `${task.title} · ${stop.address}`);
+    }
+    if (!task.pickup_stops?.length && task.pickup_location) upsert(`task:${id}:pickup`, task.pickup_location, 'pickup', `${task.title} · ${task.pickup}`);
+    if (task.destination_location) upsert(`task:${id}:destination`, task.destination_location, 'destination', `${task.title} · ${task.destination}`);
+    selectedTask = id;
+    if (taskTrackable(task)) {
+      if (![...selector.options].some(option => option.value === id)) selector.add(new Option(task.title, id));
+      selector.value = id;
+      selector.dispatchEvent(new Event('change'));
+      return;
+    }
+    selector.value = '';
+    setFollow(false);
+    followButton.disabled = true;
+    stopStream();
+    if (isolate) {
+      message(taskEndMessage(task));
+      return;
+    }
+    if (['COMPLETED', 'CANCELLED'].includes(task.status)) {
+      const historySelect = document.querySelector('.map-history select');
+      if (historySelect) {
+        if (![...historySelect.options].some(option => option.value === id)) historySelect.add(new Option(task.title, id));
+        historySelect.value = id;
+        document.querySelector('[data-history-load]')?.click();
+      }
+    }
+    message(taskEndMessage(task));
+  }
   return { map, adapter, refresh, account, locationFeed, drawRoute, planRoute: services.planRoute, selectTask, setScrollWheelZoom: enabled => wheelZoom.setEnabled(enabled) };
 })();

@@ -66,7 +66,44 @@ services:
       timeout: 5s
       retries: 10
 
+  # 单节点 KRaft（无 ZooKeeper）。对外暴露 9093，服务用 broker 列表连接。
+  # 消息是日志而非队列：消费者提交 offset，不提交就重复读，因此消费端仍依赖
+  # inbox 唯一键去重——这一点与 RabbitMQ 的 per-message ack 不同。
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: cityflow-kafka
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-9093}:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      # 两个 listener 不是冗余：PLAINTEXT 给宿主机上的服务用，INTERNAL 给容器内
+      # 的 kafka-*.sh 工具用。只广播宿主机地址时，容器内客户端拿到元数据后
+      # 会去连 127.0.0.1:9093，而那个端口在容器里并不存在。
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9094,INTERNAL://:9095
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://127.0.0.1:9093,INTERNAL://localhost:9095
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,INTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9094
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # 事件类型即 topic，第一次发布时让 broker 自动建，省掉初始化脚本。
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - cityflow_kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
 volumes:
   cityflow_mysql_data:
   cityflow_redis_data:
   cityflow_rabbitmq_data:
+  cityflow_kafka_data:

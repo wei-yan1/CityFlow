@@ -78,6 +78,9 @@ type (
 		GetRiderByUser(ctx context.Context, in *IdRequest, opts ...grpc.CallOption) (*JsonReply, error)
 		GetRiderByID(ctx context.Context, in *IdRequest, opts ...grpc.CallOption) (*JsonReply, error)
 		ProvisionRider(ctx context.Context, in *IdBody, opts ...grpc.CallOption) (*JsonReply, error)
+		ListNotifications(ctx context.Context, in *JsonBody, opts ...grpc.CallOption) (*JsonReply, error)
+		UnreadNotifications(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error)
+		MarkNotificationsRead(ctx context.Context, in *JsonBody, opts ...grpc.CallOption) (*JsonReply, error)
 	}
 
 	defaultTask struct {
@@ -294,4 +297,19 @@ func (m *defaultTask) GetRiderByID(ctx context.Context, in *IdRequest, opts ...g
 func (m *defaultTask) ProvisionRider(ctx context.Context, in *IdBody, opts ...grpc.CallOption) (*JsonReply, error) {
 	client := task.NewTaskClient(m.cli.Conn())
 	return client.ProvisionRider(ctx, in, opts...)
+}
+
+func (m *defaultTask) ListNotifications(ctx context.Context, in *JsonBody, opts ...grpc.CallOption) (*JsonReply, error) {
+	client := task.NewTaskClient(m.cli.Conn())
+	return client.ListNotifications(ctx, in, opts...)
+}
+
+func (m *defaultTask) UnreadNotifications(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error) {
+	client := task.NewTaskClient(m.cli.Conn())
+	return client.UnreadNotifications(ctx, in, opts...)
+}
+
+func (m *defaultTask) MarkNotificationsRead(ctx context.Context, in *JsonBody, opts ...grpc.CallOption) (*JsonReply, error) {
+	client := task.NewTaskClient(m.cli.Conn())
+	return client.MarkNotificationsRead(ctx, in, opts...)
 }
