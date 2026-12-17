@@ -19,7 +19,15 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-var upgrader = websocket.Upgrader{Subprotocols: []string{"cityflow"}, HandshakeTimeout: 5 * time.Second}
+var upgrader = websocket.Upgrader{
+	Subprotocols:     []string{"cityflow"},
+	HandshakeTimeout: 5 * time.Second,
+	// The gateway proxies the upgrade and rewrites Host to this internal
+	// listener, so the browser Origin (gateway address) never matches. Auth is
+	// carried by the bearer subprotocol, never cookies, so allowing the
+	// cross-origin handshake here is safe.
+	CheckOrigin: func(*http.Request) bool { return true },
+}
 
 // Handler returns the internal WSS handler for /internal/tasks/{id}/location/stream.
 func Handler(s *svc.ServiceContext) http.Handler {

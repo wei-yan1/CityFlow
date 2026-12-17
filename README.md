@@ -35,7 +35,8 @@
 | 用户发布、支付、评价一条任务 | 用 `user@cityflow.local` 登录 `/user`，发布「金鸡岭校区代取奶茶」，支付后由骑手完成并评价 | 任务 `COMPLETED`，任务金额 ¥12.50；支付单 `PAID`，骑手结算单也是 `PAID`；骑手卡片显示 5.0 分、1 条评价、累计完成 3 单 | [任务详情截图](#八实际运行)；`GET /api/v1/tasks/d5a5d592-5856-42c2-aabf-9261240cb615/payment` 返回 `payment.status=PAID`、`settlement.status=PAID` |
 | 骑手查看开放池与收入 | 用 `rider@cityflow.local` 登录 `/rider`，查看首屏和任务列表 | 周远累计完成 3 单；附近可接任务 0 项，未支付任务不出现在开放池；已到账 ¥29.16，对应 3 笔已完成任务结算 | [骑手工作台截图](#八实际运行)；`GET /api/v1/riders/me` 返回 `completed_tasks:3` |
 | 平台按任务维度调度 | 用 `admin@cityflow.local` 登录 `/admin`，打开任务调度 | 7 条任务记录；发布用户显示「林知夏」「陈同学」，状态列只显示单个「已取消 / 已完成 / 待接单」 | [平台任务调度截图](#八实际运行) |
-| 地图搜索本地商家 | 用户端 `/user` 地图搜索「桂电金鸡岭校园便利店」 | 搜索结果第一条是本地商家，`source=merchant`、`coordinate_system=WGS84`，不再只返回高德 POI | `GET /api/v1/map/search?keywords=桂电金鸡岭校园便利店&city=桂林市`；数据库商家 `6d06980e-8621-47dc-aeef-ea1a274ddabf` |
+| 地图搜索本地商家 | 用户端 `/user` 地图搜索「桂电金鸡岭校园便利店」 | 搜索结果第一条是本地商家，`source=merchant`、`coordinate_system=WGS84`，不再只返回高德 POI | `GET /api/v1/map/search?keywords=桂电金鸡岭校园便利店&city=桂林市`；数据库商家 `6d06980e-8621-47dc-aeef-ea1a274ddabf`；[用户端地图截图](#八实际运行) |
+| 地图浏览与骑手任务地图 | 用户端 `/user` 切到「地图浏览」搜「便利店」并点开商家；骑手端 `/rider` 展开「任务地图」跟踪一笔已接单任务 | 用户端高德底图上显示本地商家标记和商家详情；骑手端地图框住取件点与送达点，显示「取 / 送 / 骑」标记，底部状态为「位置已更新」 | [用户端地图截图](#八实际运行)；[骑手端地图截图](#八实际运行)；浏览器带 Origin 握手 `/api/v1/tasks/{id}/location/stream` 返回 101 |
 
 **一条完整用户链路**：林知夏从 `/user` 发布「金鸡岭校区代取奶茶」→ 支付 ¥12.50 → 周远接单、取件、送达 → 任务变为 `COMPLETED`，支付单和结算单变为 `PAID` → 用户给出 5 星评价，骑手卡片显示 1 条评价。截图见 [实际运行](#八实际运行)。
 
@@ -242,6 +243,16 @@ flowchart LR
 
 *真实运行：平台管理员打开 `/admin` 的任务调度，7 条任务按时间列出；发布用户列显示「林知夏」「陈同学」而不是 UUID，状态列只显示一个状态标签，不再出现“已取消 · 等待接单”。*
 
+### 地图：用户端搜索本地商家，骑手端跟踪已接单任务的骑手位置
+
+![用户端地图浏览](docs/screenshots/05-user-map.png)
+
+*真实运行：林知夏在 `/user` 切到「地图浏览」，搜索「便利店」，排在第一的是已收录商家「桂电金鸡岭校园便利店」；点开后地图定位到校区并显示绿色「店」标记，右侧展开地址、商家介绍、用户评价和评价表单。*
+
+<p align="center"><img src="docs/screenshots/06-rider-map.png" width="920" alt="骑手端任务地图"></p>
+
+*真实运行：周远在 `/rider` 展开「任务地图」，「跟踪任务」选中已接单的「桂林北站寄件到桂林西站」；地图自动框到取件点（桂林北站）和送达点（桂林西站），沿高德骑行路线显示蓝色「骑」标记，底部状态为「位置已更新 / 位置更新于 16:57」。*
+
 ## 九、快速开始
 
 ### 运行
@@ -358,6 +369,18 @@ $body = @{ email = 'user@cityflow.local'; password = 'cityflow123' } | ConvertTo
 **怎么验证**：复核时创建一笔双取件点任务，按顺序提交四个取件动作，接口依次返回 `ARRIVED → ARRIVED → ARRIVED → PROCESSING`；事件流自动写入 `CLAIMED→ARRIVED` 和 `ARRIVED→PROCESSING`，不需要再手动更新整单状态；`go test ./app/task/...` 覆盖双取件点场景。
 
 **代码位置**：`app/task/internal/adapter/mysql/task_repository.go`
+
+### 难题六：浏览器连位置流一直 403，脚本却正常
+
+**现象**：用 curl 或 Node 连 `/api/v1/tasks/{id}/location/stream` 能拿到 `101 Switching Protocols`，但浏览器打开骑手任务地图后底部一直显示“位置更新已暂停，正在重连…”，控制台报 WebSocket 握手 403。
+
+**根因**：Gateway 把升级请求反代到 Tracking 内部监听 `127.0.0.1:8093` 时改写了 Host；Tracking 的 gorilla/websocket upgrader 默认做同源校验，而浏览器的 `Origin` 是网关地址 `http://127.0.0.1:8087`，和内部 Host 对不上就被拒。脚本和 curl 不带 `Origin`，所以一直正常。
+
+**解决**：Tracking 的 upgrader 显式放行跨源握手（`CheckOrigin` 返回 true）。这条流只认 `Sec-WebSocket-Protocol: bearer.<token>` 里的 JWT，不用 Cookie，放行跨源不会带出 CSRF 问题。
+
+**怎么验证**：带 `Origin: http://127.0.0.1:8087` 的握手返回 101；浏览器里选中已接单任务后，底部状态从重连提示变成「位置已更新」，骑手标记随上报点移动，见[骑手端地图截图](#八实际运行)。
+
+**代码位置**：`app/tracking/cmd/rpc/internal/stream/stream.go`
 
 ## 十一、当前边界
 
