@@ -3,8 +3,10 @@ package handler
 import (
 	"encoding/json"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	discoveryclient "cityflow/app/discovery/cmd/rpc/discoveryclient"
 	"cityflow/app/gateway/cmd/api/internal/svc"
@@ -29,13 +31,34 @@ func MapConfig(s *svc.ServiceContext) http.HandlerFunc {
 	}
 }
 
+// MapMerchants forwards the map viewport (west/south/east/north/zoom) to
+// Discovery. The numeric query parameters travel as query_json; a request with
+// no viewport parameters at all keeps the legacy "latest open merchants" read.
 func MapMerchants(s *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.Discovery == nil {
 			httpkit.WriteError(w, http.StatusServiceUnavailable, "discovery service unavailable")
 			return
 		}
-		reply, err := s.Discovery.MapMerchants(r.Context(), &discoveryclient.Empty{})
+		values := r.URL.Query()
+		query := make(map[string]float64, 5)
+		for _, key := range []string{"west", "south", "east", "north", "zoom"} {
+			raw := strings.TrimSpace(values.Get(key))
+			if raw == "" {
+				continue
+			}
+			parsed, err := strconv.ParseFloat(raw, 64)
+			if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) {
+				httpkit.WriteError(w, http.StatusBadRequest, "地图范围参数格式不正确")
+				return
+			}
+			query[key] = parsed
+		}
+		var queryJSON []byte
+		if len(query) > 0 {
+			queryJSON, _ = json.Marshal(query)
+		}
+		reply, err := s.Discovery.MapMerchants(r.Context(), &discoveryclient.QueryRequest{QueryJson: queryJSON})
 		if err != nil {
 			writeDiscoveryError(w, err)
 			return

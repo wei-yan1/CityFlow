@@ -832,7 +832,7 @@ const file_discovery_proto_rawDesc = "" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\"F\n" +
 	"\rUploadRequest\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\x12!\n" +
-	"\fcontent_type\x18\x02 \x01(\tR\vcontentType2\xec\x13\n" +
+	"\fcontent_type\x18\x02 \x01(\tR\vcontentType2\xf3\x13\n" +
 	"\tDiscovery\x122\n" +
 	"\x06Health\x12\x10.discovery.Empty\x1a\x16.discovery.HealthReply\x12;\n" +
 	"\rGetMyMerchant\x12\x14.discovery.IdRequest\x1a\x14.discovery.JsonReply\x12;\n" +
@@ -843,8 +843,8 @@ const file_discovery_proto_rawDesc = "" +
 	"GetMyMedia\x12\x14.discovery.IdRequest\x1a\x14.discovery.JsonReply\x126\n" +
 	"\vSaveMyMedia\x12\x11.discovery.IdBody\x1a\x14.discovery.JsonReply\x12=\n" +
 	"\vUploadImage\x12\x18.discovery.UploadRequest\x1a\x14.discovery.JsonReply\x123\n" +
-	"\tMapConfig\x12\x10.discovery.Empty\x1a\x14.discovery.JsonReply\x126\n" +
-	"\fMapMerchants\x12\x10.discovery.Empty\x1a\x14.discovery.JsonReply\x12:\n" +
+	"\tMapConfig\x12\x10.discovery.Empty\x1a\x14.discovery.JsonReply\x12=\n" +
+	"\fMapMerchants\x12\x17.discovery.QueryRequest\x1a\x14.discovery.JsonReply\x12:\n" +
 	"\tMapSearch\x12\x17.discovery.QueryRequest\x1a\x14.discovery.JsonReply\x12:\n" +
 	"\tMapNearby\x12\x17.discovery.QueryRequest\x1a\x14.discovery.JsonReply\x12:\n" +
 	"\tMapRiding\x12\x17.discovery.QueryRequest\x1a\x14.discovery.JsonReply\x128\n" +
@@ -916,7 +916,7 @@ var file_discovery_proto_depIdxs = []int32{
 	5,  // 6: discovery.Discovery.SaveMyMedia:input_type -> discovery.IdBody
 	13, // 7: discovery.Discovery.UploadImage:input_type -> discovery.UploadRequest
 	0,  // 8: discovery.Discovery.MapConfig:input_type -> discovery.Empty
-	0,  // 9: discovery.Discovery.MapMerchants:input_type -> discovery.Empty
+	8,  // 9: discovery.Discovery.MapMerchants:input_type -> discovery.QueryRequest
 	8,  // 10: discovery.Discovery.MapSearch:input_type -> discovery.QueryRequest
 	8,  // 11: discovery.Discovery.MapNearby:input_type -> discovery.QueryRequest
 	8,  // 12: discovery.Discovery.MapRiding:input_type -> discovery.QueryRequest

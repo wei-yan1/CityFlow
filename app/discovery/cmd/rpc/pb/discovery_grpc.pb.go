@@ -74,7 +74,7 @@ type DiscoveryClient interface {
 	SaveMyMedia(ctx context.Context, in *IdBody, opts ...grpc.CallOption) (*JsonReply, error)
 	UploadImage(ctx context.Context, in *UploadRequest, opts ...grpc.CallOption) (*JsonReply, error)
 	MapConfig(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error)
-	MapMerchants(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error)
+	MapMerchants(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error)
 	MapSearch(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error)
 	MapNearby(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error)
 	MapRiding(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error)
@@ -205,7 +205,7 @@ func (c *discoveryClient) MapConfig(ctx context.Context, in *Empty, opts ...grpc
 	return out, nil
 }
 
-func (c *discoveryClient) MapMerchants(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error) {
+func (c *discoveryClient) MapMerchants(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(JsonReply)
 	err := c.cc.Invoke(ctx, Discovery_MapMerchants_FullMethodName, in, out, cOpts...)
@@ -528,7 +528,7 @@ type DiscoveryServer interface {
 	SaveMyMedia(context.Context, *IdBody) (*JsonReply, error)
 	UploadImage(context.Context, *UploadRequest) (*JsonReply, error)
 	MapConfig(context.Context, *Empty) (*JsonReply, error)
-	MapMerchants(context.Context, *Empty) (*JsonReply, error)
+	MapMerchants(context.Context, *QueryRequest) (*JsonReply, error)
 	MapSearch(context.Context, *QueryRequest) (*JsonReply, error)
 	MapNearby(context.Context, *QueryRequest) (*JsonReply, error)
 	MapRiding(context.Context, *QueryRequest) (*JsonReply, error)
@@ -596,7 +596,7 @@ func (UnimplementedDiscoveryServer) UploadImage(context.Context, *UploadRequest)
 func (UnimplementedDiscoveryServer) MapConfig(context.Context, *Empty) (*JsonReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method MapConfig not implemented")
 }
-func (UnimplementedDiscoveryServer) MapMerchants(context.Context, *Empty) (*JsonReply, error) {
+func (UnimplementedDiscoveryServer) MapMerchants(context.Context, *QueryRequest) (*JsonReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method MapMerchants not implemented")
 }
 func (UnimplementedDiscoveryServer) MapSearch(context.Context, *QueryRequest) (*JsonReply, error) {
@@ -873,7 +873,7 @@ func _Discovery_MapConfig_Handler(srv interface{}, ctx context.Context, dec func
 }
 
 func _Discovery_MapMerchants_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(Empty)
+	in := new(QueryRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -885,7 +885,7 @@ func _Discovery_MapMerchants_Handler(srv interface{}, ctx context.Context, dec f
 		FullMethod: Discovery_MapMerchants_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(DiscoveryServer).MapMerchants(ctx, req.(*Empty))
+		return srv.(DiscoveryServer).MapMerchants(ctx, req.(*QueryRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

@@ -11,7 +11,7 @@ import (
 
 // PositionRepository stores recent snapshots plus a rider-centric Redis track.
 // Track samples are queued in Redis only until the MQ archive consumer has
-// persisted them to MySQL.
+// persisted them to Tracking's MongoDB archive.
 type PositionRepository interface {
 	SavePosition(context.Context, location.Position, time.Duration) (*location.Position, error)
 	GetPosition(context.Context, string) (*location.Position, error)
@@ -43,8 +43,9 @@ type TrackQueue interface {
 	ReleaseArchiverLock(context.Context, string) error
 }
 
-// TrackArchive is the durable MySQL trajectory archive. A batch insert is
-// idempotent on (rider_id, version), so MQ redelivery is safe.
+// TrackArchive is the durable MongoDB trajectory archive. Documents use a
+// deterministic _id (rider_id:version) plus a unique (rider_id, version) index,
+// so a batch write is idempotent and MQ redelivery is safe.
 type TrackArchive interface {
 	TrackReader
 	ArchiveTrackPoints(context.Context, []location.TrackPoint) error

@@ -63,12 +63,12 @@ flowchart LR
 | 服务 | 权威数据 |
 |---|---|
 | Identity | `users`、`password_reset_tokens`、`rider_registrations`、`identity_outbox` |
-| Discovery | `merchant_profiles`、`merchant_media`、`trusted_places`、`place_reviews`、`place_review_comments` |
+| Discovery | MySQL：`merchant_profiles`、`merchant_media`、`trusted_places`、`place_reviews`、`place_review_comments`、`discovery_outbox`；MongoDB `cityflow_discovery`：`map_pois`、`map_roads`、`map_admin_areas`、`merchant_geo` |
 | Reaction | 无 MySQL；Redis 点赞集合、计数 ZSET、用户索引与待投影队列 |
 | Task | `tasks`、`task_events`、`task_incidents`、`rider_profiles`、`rider_feedback`、`rider_feedback_comments`、`task_outbox`、`task_notifications` |
 | Payment | `payment_orders`、`payment_notifies`、`payment_inbox`、`rider_settlements`、`rider_payout_accounts` |
 | Promotion | `coupons`、`coupon_claims` |
-| Tracking | `rider_track_points`；Redis 位置快照、GEO、待归档轨迹 ZSET、归档游标 |
+| Tracking | MongoDB `cityflow_tracking.rider_track_points`；Redis 位置快照、GEO、待归档轨迹 ZSET、归档游标 |
 
 各服务只写自己的表，不跨库事务、不建跨服务外键、不做跨服务 `ON DELETE CASCADE`。`schema_migrations`、outbox/inbox/audit 表是基础设施表。
 
@@ -81,9 +81,17 @@ flowchart LR
 | `cityflow_task` | `task_dev` |
 | `cityflow_payment` | `payment_dev` |
 | `cityflow_promotion` | `promotion_dev` |
-| `cityflow_tracking` | `tracking_dev` |
 
-账号权限由 MySQL 限制，例如 `identity_dev` 不能访问 `cityflow_task`。本地 DSN 默认指向 `127.0.0.1:3307`；初始化脚本 `scripts/db/init-service-databases.ps1` 创建全部库、账号和权限，然后由各服务 `MigrateService` 应用自己的迁移。
+账号权限由 MySQL 限制，例如 `identity_dev` 不能访问 `cityflow_task`。本地 DSN 默认指向 `127.0.0.1:3307`；初始化脚本 `scripts/db/init-service-databases.ps1` 创建全部库、账号和权限，然后由各服务 `MigrateService` 应用自己的迁移。Reaction 和 Tracking 不使用 MySQL，Tracking 的轨迹归档已迁到 MongoDB。
+
+同一个 MongoDB 部署（本地 `127.0.0.1:27018`，容器 `cityflow-mongo`）内按逻辑库和账号隔离：
+
+| 逻辑库 | 账号 | 归属与集合 |
+|---|---|---|
+| `cityflow_discovery` | `discovery_app` | Discovery：`map_pois`、`map_roads`、`map_admin_areas`、`merchant_geo` |
+| `cityflow_tracking` | `tracking_app` | Tracking：`rider_track_points` |
+
+两个账号只在各自的库上拥有 `readWrite` + `dbAdmin`（`collMod` 同步校验器、`renameCollection` 投影重建需要 `dbAdmin`）；`deploy/mongo-init.js` 在空数据卷首次启动时创建账号。集合校验器和索引由服务启动时 `EnsureSchema` 幂等创建，不通过 MySQL 迁移。
 
 ## 目录与契约
 
@@ -93,11 +101,11 @@ app/<service>/
 ├─ domain/                  服务自己的领域模型与规则
 ├─ application/             服务自己的用例编排、消费方本地读模型和端口
 ├─ repository/              服务自己的仓储端口
-└─ internal/adapter/        服务自己的 MySQL/Redis/渠道适配器
+└─ internal/adapter/        服务自己的 MySQL/Redis/MongoDB/渠道适配器
 
 internal/
 ├─ common/                  技术能力、通用工具、稳定契约（auth、pagination、outbox、location、contract）
-├─ platform/                多服务共享技术组件（mysql、cache、messaging、mq、authn、authctx、httpkit、maps、rpcctx、rpckit 等）
+├─ platform/                多服务共享技术组件（mysql、mongodb、cache、messaging、mq、authn、authctx、httpkit、maps、rpcctx、rpckit 等）
 ├─ integration/rpcadapt/    跨服务 RPC 读模型适配
 ├─ migrations/service/      各服务迁移
 ├─ security/                JWT/密码工具
@@ -135,7 +143,8 @@ Gateway 的 `StatusCache` TTL 默认 5 秒，只缓存 active/inactive，不缓�
 | Task | `task.completed.v1` / `task.cancelled.v1` | Payment 结算/退款；Task 的 `task.inbox` 消费者生成任务终态消息 |
 | Payment | 支付结果 | Task 通过同步支付闸门读取；不维护第二份履约状态 |
 | Identity | `rider.approved` | Task 建立骑手履约资料 |
-| Tracking | `rider.track.batch.v1` | Tracking 自身的 MySQL 归档消费者；提交成功后删除 Redis 待归档成员 |
+| Tracking | `rider.track.batch.v1` | Tracking 自身的 MongoDB 归档消费者；提交成功后删除 Redis 待归档成员 |
+| Discovery | `merchant.changed.v1` | Discovery 自己的 `discovery.merchant-geo` 消费者按 `source_version` 幂等写入 MongoDB `merchant_geo`，乱序旧事件不覆盖新版本 |
 
 事件 envelope 包含事件 ID、聚合 ID、版本、发生时间和 schema 版本；消费者保存幂等记录。本地事务提交后由 outbox relay 发布，发布失败可重试；消费者失败进入重试/DLQ，不无限阻塞主链路。
 
@@ -145,7 +154,8 @@ Gateway 的 `StatusCache` TTL 默认 5 秒，只缓存 active/inactive，不缓�
 - Task 拥有任务状态机、抢单、取货/送达、异常和骑手反馈。抢单保留只读支付闸门：报价任务必须存在 `PAID` 支付单，否则返回 gRPC `FailedPrecondition`，Gateway 映射为 HTTP 409。
 - Task 完成时调用 Payment `EnsureSettlement`；取消时异步触发退款，并把 `cancel_reason` 作为退款原因。Payment 不维护第二份履约状态，Task 抢单时直接读取支付单状态。
 - Promotion 拥有优惠券模板、领取、锁定、核销、退还。Payment 在创建支付单时向 Promotion 获取报价快照，不把优惠券金额只信浏览器。
-- Tracking 保存位置快照、GEO、Redis 待归档轨迹、MySQL 轨迹归档和 WSS 推送；任务归属由 Task `CanTrack` 校验。上报只写 Redis；RabbitMQ 消费者提交 MySQL 成功后才删除 Redis 成员。
+- Discovery 拥有商家的 MySQL 权威数据、商家 outbox 和 MongoDB 地图读模型：`merchant.changed.v1` 投影到 `merchant_geo`，地图视野 `/api/v1/map/merchants` 按 WGS84 bounds 查 MongoDB 并在失败时回退 MySQL；本地 POI/道路/行政区由 `mapimport` 从 PostGIS 导入，`MAP_SERVICE_PROVIDER=local|hybrid|amap` 在运行路径真实生效。
+- Tracking 保存位置快照、GEO、Redis 待归档轨迹、MongoDB 轨迹归档（普通集合 `rider_track_points`，确定性 `_id` + 唯一 `(rider_id, version)`）和 WSS 推送；任务归属由 Task `CanTrack` 校验。上报只写 Redis；归档消费者确认 MongoDB 写入成功后才删除 Redis 成员。
 
 ## Gateway 边界
 
@@ -203,7 +213,7 @@ web/
 
 - 真实渠道支付凭证与自动出款尚未接生产；当前使用 Mock/支付宝/微信适配器骨架。
 - RabbitMQ 消费重试/DLQ 已封装，但生产级监控、告警和容量压测仍待补。
-- Discovery 运行路径只装配高德 provider；`maps.Local`/`maps.Hybrid` 和 PostGIS 代码保留，尚未接入运行路径。
+- Discovery 运行路径已按 `MAP_SERVICE_PROVIDER` 装配 `amap`、`local`、`hybrid` 三种 provider；`local`/`hybrid` 使用 Discovery 自己的 MongoDB 地图数据，`internal/platform/postgis` 已删除，PostGIS 只作为 `mapimport` 的导入源。`MAP_AMAP_CACHE_ALLOWED` 默认关闭。
 - 任务创建即进入 `OPEN`，未支付任务会出现在骑手列表；抢单时由支付闸门拒绝未支付任务。是否改为支付后开放仍需产品决策。
 - Identity 审批骑手 outbox 到 Task 资料的队列绑定已实现，尚需在完整审批流程中持续回归。
 - 十万 QPS 是压测目标，当前没有压测数据，不得宣称已支持。

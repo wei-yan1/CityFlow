@@ -40,7 +40,7 @@ func (s *ServiceContext) handleTrackBatch(ctx context.Context, msg messaging.Mes
 		return nil
 	}
 	if s.TrackArchive == nil {
-		return errors.New("tracking MySQL archive is unavailable")
+		return errors.New("tracking Mongo archive is unavailable")
 	}
 	if s.TrackQueue == nil {
 		return errors.New("tracking Redis queue is unavailable")

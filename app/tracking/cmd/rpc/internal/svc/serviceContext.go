@@ -3,6 +3,7 @@ package svc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -14,15 +15,15 @@ import (
 	trackingservice "cityflow/app/tracking/application/tracking"
 	"cityflow/app/tracking/cmd/rpc/internal/config"
 	memory "cityflow/app/tracking/internal/adapter/memory"
-	trackingmysql "cityflow/app/tracking/internal/adapter/mysql"
+	trackingmongo "cityflow/app/tracking/internal/adapter/mongo"
 	trackingredis "cityflow/app/tracking/internal/adapter/redis"
 	"cityflow/app/tracking/repository"
 	"cityflow/internal/integration/rpcadapt"
 	"cityflow/internal/platform/authn"
 	"cityflow/internal/platform/cache"
 	"cityflow/internal/platform/event"
+	platformmongo "cityflow/internal/platform/mongodb"
 	"cityflow/internal/platform/mq"
-	platformmysql "cityflow/internal/platform/mysql"
 	"cityflow/internal/platform/rpcctx"
 
 	"github.com/zeromicro/go-zero/zrpc"
@@ -94,8 +95,9 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	}
 
 	// Positions and rider-centric trajectory samples are written to Redis
-	// first (GEO + pending ZSET); the MQ consumer archives them to MySQL.
-	// The in-process bus fans out to WSS subscribers in this same process.
+	// first (GEO + pending ZSET); the MQ consumer archives them to Tracking's
+	// own MongoDB database (cityflow_tracking). The in-process bus fans out
+	// to WSS subscribers in this same process.
 	var positions repository.PositionRepository = memory.NewPositions()
 	var trackQueue repository.TrackQueue
 	closeFn := func() error { return nil }
@@ -127,41 +129,50 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		}
 	}
 
+	// 历史轨迹归档在 Tracking 自己的 MongoDB（cityflow_tracking）。Mongo 配置
+	// 与账号只归 Tracking 持有，Discovery 不读这个库。
 	var trackArchive repository.TrackArchive
-	dsn := strings.TrimSpace(c.DataSource)
-	if dsn == "" {
-		dsn = strings.TrimSpace(os.Getenv("TRACKING_DATABASE_DSN"))
+	mongoURI := strings.TrimSpace(c.MongoURI)
+	if mongoURI == "" {
+		mongoURI = strings.TrimSpace(os.Getenv("TRACKING_MONGO_URI"))
 	}
-	if dsn != "" {
+	mongoDatabase := strings.TrimSpace(c.MongoDatabase)
+	if mongoDatabase == "" {
+		mongoDatabase = strings.TrimSpace(os.Getenv("TRACKING_MONGO_DATABASE"))
+	}
+	if mongoDatabase == "" {
+		mongoDatabase = "cityflow_tracking"
+	}
+	if mongoURI != "" {
 		openCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		db, err := platformmysql.Open(openCtx, dsn)
+		store, err := trackingmongo.Open(openCtx, platformmongo.Config{URI: mongoURI, Database: mongoDatabase})
 		if err != nil {
 			return nil, err
 		}
-		if err := platformmysql.MigrateService(openCtx, db, "tracking"); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-		store := trackingmysql.New(db)
 		trackArchive = store
 		prevClose := closeFn
 		closeFn = func() error {
-			err := prevClose()
-			if closeErr := db.Close(); err == nil {
-				err = closeErr
+			closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer closeCancel()
+			mongoErr := store.Close(closeCtx)
+			if err := prevClose(); err != nil {
+				return err
 			}
-			return err
+			return mongoErr
 		}
 		prevPing := pingFn
 		pingFn = func(ctx context.Context) error {
 			if err := prevPing(ctx); err != nil {
 				return err
 			}
-			return db.Ping(ctx)
+			if err := store.Ping(ctx); err != nil {
+				return fmt.Errorf("mongo: %w", err)
+			}
+			return nil
 		}
 	} else {
-		log.Printf("warning: TRACKING_DATABASE_DSN is empty; trajectory MySQL archive is disabled")
+		log.Printf("warning: TRACKING_MONGO_URI is empty; trajectory MongoDB archive is disabled")
 	}
 
 	var tracking *trackingservice.TrackingService
@@ -210,7 +221,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 			return err
 		}
 	} else {
-		log.Printf("warning: trajectory MQ archive is disabled (rabbitmq=%t, redis=%t, mysql=%t)", mqURL != "", trackQueue != nil, trackArchive != nil)
+		log.Printf("warning: trajectory MQ archive is disabled (rabbitmq=%t, redis=%t, mongo=%t)", mqURL != "", trackQueue != nil, trackArchive != nil)
 	}
 
 	statusCache := authn.NewStatusCacheWithOptions(authn.StatusCacheOptions{TTL: time.Minute, CheckTimeout: 500 * time.Millisecond, FailureBackoff: 250 * time.Millisecond}, func(ctx context.Context, subject, token string) (bool, error) {

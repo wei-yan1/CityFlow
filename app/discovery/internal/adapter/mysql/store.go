@@ -57,6 +57,9 @@ type merchantRecord struct {
 	CreatedAt       time.Time `gorm:"column:created_at"`
 	UpdatedAt       time.Time `gorm:"column:updated_at"`
 	Archived        bool      `gorm:"column:is_archived;not null"`
+	// Revision increments on every merchant write and travels with the
+	// merchant.changed.v1 outbox event as source_version.
+	Revision int64 `gorm:"column:revision;not null"`
 }
 
 func (merchantRecord) TableName() string { return "merchant_profiles" }
@@ -84,7 +87,7 @@ func toMerchant(record merchantRecord) (*merchant.Profile, error) {
 		Address: record.Address, AMAPPOIID: stringValue(record.AMAPPOIID), Latitude: record.Latitude, Longitude: record.Longitude,
 		BusinessStatus: record.BusinessStatus, ServiceTypes: serviceTypes,
 		CapacityPerHour: record.CapacityPerHour, CreatedAt: record.CreatedAt,
-		UpdatedAt: record.UpdatedAt, Archived: record.Archived,
+		UpdatedAt: record.UpdatedAt, Archived: record.Archived, Revision: record.Revision,
 	}, nil
 }
 

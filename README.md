@@ -10,6 +10,7 @@
 [![Go](https://img.shields.io/badge/Go-1.26.4-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![go-zero](https://img.shields.io/badge/go--zero-1.7.3-0f766e)](https://github.com/zeromicro/go-zero)
 [![MySQL](https://img.shields.io/badge/MySQL-8.4.13-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![MongoDB](https://img.shields.io/badge/MongoDB-8.0-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/)
 [![Redis](https://img.shields.io/badge/Redis-7.4.11-DC382D?logo=redis&logoColor=white)](https://redis.io/)
 [![RabbitMQ](https://img.shields.io/badge/RabbitMQ-4.1.8-FF6600?logo=rabbitmq&logoColor=white)](https://www.rabbitmq.com/)
 
@@ -44,7 +45,7 @@
 
 CityFlow 是给校园和园区里的用户、兼职骑手、周边商家与平台运营共同使用的即时任务调度工具。它要解决的是“跑腿需求散落在群聊和私聊里，谁接、多少钱、到哪了、有没有付、出了问题找谁”这一串问题：口头约定的任务没有状态，骑手看不到可信的开放池，商家不知道自己还能接多少单，平台也无法回溯一笔任务的支付、位置和评价。
 
-它不是“再做一个外卖下单页”。和普通 CRUD 任务板的区别有两点：第一，任务、支付、位置、评价各自有独立的数据所有者，靠任务状态机和支付门禁保证“没付钱的任务不能被接”；第二，骑手位置先写 Redis 热状态，再按批归档到 MySQL，实时展示和历史追溯分开处理，不让高频位置写拖垮主库。
+它不是“再做一个外卖下单页”。和普通 CRUD 任务板的区别有两点：第一，任务、支付、位置、评价各自有独立的数据所有者，靠任务状态机和支付门禁保证“没付钱的任务不能被接”；第二，骑手位置先写 Redis 热状态，再按批归档到 MongoDB，实时展示和历史追溯分开处理，不让高频位置写拖垮 MySQL 主库。
 
 ## 三、30 秒看懂
 
@@ -61,7 +62,7 @@ CityFlow 是给校园和园区里的用户、兼职骑手、周边商家与平�
 |---|---|---|---|
 | 用户—支付—骑手—评价主链路跑通 | 一笔真实任务能从发布走到完成，支付和结算都能落状态 | 已达成 | 任务 `d5a5d592-5856-42c2-aabf-9261240cb615` 为 `COMPLETED`；支付单 `59165bf8-d142-4d45-90e2-7c0a4a8c9b1e` 为 `PAID`；结算单 `06f1b335-7a67-4074-92c4-8d5af5b1beed` 为 `PAID`；见任务详情截图 |
 | 支付与任务不被 taskId/orderId 混淆 | 任务支付只按任务报价；同一任务最多一笔活跃支付单；未支付任务不能接单 | 已达成 | `payment_orders.active_task_id` 生成列 + 唯一索引；Task Claim 走 `PaymentGate.EnsureClaimable`；`go test ./app/payment/... ./app/task/...` 通过 |
-| 位置流能订阅，轨迹能归档 | 进行中任务可建立 WSS；已完成/已取消任务拒绝；位置最终写入 `rider_track_points` | 部分达成 | 临时 `CLAIMED` 任务 WSS 握手返回 `Open`（101）；`COMPLETED` 任务返回 404；模拟上报 1 个位置后，`rider_track_points` 出现 1 条记录。多 Gateway 实例的实时广播尚未做桥接 |
+| 位置流能订阅，轨迹能归档 | 进行中任务可建立 WSS；已完成/已取消任务拒绝；位置最终写入 MongoDB `rider_track_points` | 已达成（归档链路） | Redis → MQ → Tracking Mongo 消费者端到端验证：骑手上报后 MongoDB `cityflow_tracking.rider_track_points` 出现确定性 `_id` 记录、Redis 待归档成员被清理，管理员 `GET /api/v1/tasks/{id}/history` 返回该点；临时 `CLAIMED` 任务 WSS 101、`COMPLETED` 任务 404 为历史验证。多 Gateway 实例的实时广播尚未做桥接 |
 | 评价与骑手统计同源 | 商家评价只能落到真实商家；骑手完成数和评价数来自任务/反馈事实 | 已达成 | `/api/v1/tasks/d5a5.../merchant-review-target` 返回 400「该任务没有可评价的商家地点」；`/api/v1/riders/me` 返回 `completed_tasks:3`；`/api/v1/tasks/6a946.../rider` 返回 `completed_tasks:3, review_count:1` |
 | 干净环境能启动并自检 | 从空依赖启动基础设施、建库、起服务、`/readyz` 通过 | 部分达成 | 上一轮用 `start-local.ps1` 在九进程拓扑下重建并通过 `/readyz`；合并为八进程后只做了全量编译、vet 和单测，还没有重新空库起一遍。也没有清空 Docker 数据卷做全新的空库重放 |
 | 高并发只读链路有可复核基线 | 30 秒、100 并发、保留 P99/错误率，并说明测试边界 | 已达成（本地单机基线 + 3 实例横向扩展） | 9 个核心场景 0 错误；`notifications_unread` 在 3 个 Notification 实例下 11,070.9 QPS、P99 13.0 ms（该读路径现为 Task 的 inbox 模块）；`tasks_list` 1,782.1 QPS、P99 143.2 ms；详见 [容量评估报告](docs/qa/CityFlow-核心业务容量评估-2026-11-23.md) |
@@ -73,16 +74,17 @@ CityFlow 是给校园和园区里的用户、兼职骑手、周边商家与平�
 | 层 | 技术 | 版本 | 在项目里做什么 | 边界 |
 |---|---|---|---|---|
 | 语言 / 框架 | Go + go-zero | Go 1.26.4；go-zero 1.7.3 | 8 个独立进程（7 个业务服务 + Gateway）；Gateway 提供 REST/WSS，业务服务用 zRPC；HTTP 契约在 `gateway.api`，RPC 契约在各自 `.proto` | go-zero 负责路由、服务发现配置和 RPC 骨架，不替业务做跨库事务或事件一致性 |
-| 持久化 | MySQL + GORM | MySQL 8.4.13；GORM 1.25.12 | 六个业务库：身份、任务（含站内收件箱）、商家、支付、优惠、轨迹；任务与支付靠本地事务、唯一约束保证不变量 | 服务之间不共享表、不跨库做外键或分布式事务 |
-| 热状态 | Redis + go-redis | Redis 7.4.11；go-redis 9.7.0 | 骑手位置快照/GEO/待归档 ZSET；点赞集合与计数 ZSET；登录与限流辅助状态 | Redis 里的实时位置可以丢，历史轨迹以 MySQL 归档为准；点赞状态清空后不能假装全量可恢复 |
-| 消息 | RabbitMQ / Kafka | RabbitMQ 4.1.8；Kafka 3.9（KRaft）；kafka-go 0.4.47 | Task/Payment 的 Outbox 投递；任务事件通知；轨迹批量归档；点赞绝对计数投影 | 由 `CITYFLOW_MQ_URL` 选择 broker：`amqp://` 走 RabbitMQ，`host:port` 走 Kafka；两者都是至少一次投递，消费端必须用 inbox/唯一键做幂等，不能把 MQ 当唯一数据源 |
+| 持久化 | MySQL + GORM | MySQL 8.4.13；GORM 1.25.12 | 五个业务库：身份、任务（含站内收件箱）、商家、支付、优惠；任务与支付靠本地事务、唯一约束保证不变量 | 服务之间不共享表、不跨库做外键或分布式事务 |
+| 空间 / 归档数据 | MongoDB + Go Driver | MongoDB 8.0；mongo-driver v2.11.0 | Discovery `cityflow_discovery`：本地 POI/道路/行政区与商家地图投影 `merchant_geo`（`2dsphere`）；Tracking `cityflow_tracking.rider_track_points`：骑手历史轨迹归档（普通集合，唯一 `(rider_id, version)`） | 两服务使用独立逻辑库和账号，互不读写对方集合；不存底图瓦片，不做跨库事务；单节点 Compose 仅用于开发 |
+| 热状态 | Redis + go-redis | Redis 7.4.11；go-redis 9.7.0 | 骑手位置快照/GEO/待归档 ZSET；点赞集合与计数 ZSET；登录与限流辅助状态；地图结果缓存与供应商配额 | Redis 里的实时位置可以丢，历史轨迹以 MongoDB 归档为准；点赞状态清空后不能假装全量可恢复；高德结果缓存默认关闭直至确认授权 |
+| 消息 | RabbitMQ / Kafka | RabbitMQ 4.1.8；Kafka 3.9（KRaft）；kafka-go 0.4.47 | Task/Payment/Discovery 的 Outbox 投递；任务事件通知；轨迹批量归档；点赞绝对计数投影；商家地图投影 | 由 `CITYFLOW_MQ_URL` 选择 broker：`amqp://` 走 RabbitMQ，`host:port` 走 Kafka；两者都是至少一次投递，消费端必须用 inbox/唯一键/版本号做幂等，不能把 MQ 当唯一数据源 |
 | 前端 | 原生 JavaScript + 高德 JS API 2.0 / Leaflet 1.9.4 | 高德 JS API 2.0；Leaflet 1.9.4 | Gateway 直接托管单页应用；地图、任务表单、角色工作台都在浏览器里运行，没有前端构建步骤 | 不是四个独立前端应用，也没有 SSR；Node 只用于语法检查，不是运行时依赖 |
 | 实时 / RPC | gorilla/websocket + gRPC | gorilla/websocket 1.5.3；gRPC 1.65.0 | 任务位置流用 WebSocket 子协议携带 JWT；服务间同步查询/命令走 gRPC | 当前实时事件总线是单 Gateway 进程内广播，多实例需要额外桥接 |
-| 部署 / 任务 | Docker Compose + PowerShell 7 + 可选 XXL-JOB | Docker Compose v2；PowerShell 7.6.4；XXL-JOB 可选 | 本地拉起 MySQL/Redis/RabbitMQ/PostGIS；`start-local.ps1` 负责建库、构建、起进程和健康检查；Payment 可接 XXL-JOB 调度对账 | 面向本地开发；不是生产级编排、监控和自动扩缩容方案 |
+| 部署 / 任务 | Docker Compose + PowerShell 7 + 可选 XXL-JOB | Docker Compose v2；PowerShell 7.6.4；XXL-JOB 可选 | 本地拉起 MySQL/MongoDB/Redis/RabbitMQ/Kafka/PostGIS；`start-local.ps1` 负责建库、构建、起进程和健康检查；Payment 可接 XXL-JOB 调度对账 | 面向本地开发；MongoDB 单节点无副本容错，不是生产级编排、监控和自动扩缩容方案 |
 
-**核心链路**：Go + go-zero + MySQL + RabbitMQ/Kafka。  
+**核心链路**：Go + go-zero + MySQL + MongoDB + RabbitMQ/Kafka。  
 **支撑设施**：Redis 热状态、高德/Leaflet 地图、原生前端、PowerShell/Docker Compose。  
-**仅演示 / 未接入运行路径**：支付默认走 `MOCK` 渠道，支付宝/微信适配器需要真实商户凭证和公网 HTTPS 回调；PostGIS 容器仍启动，但当前地图搜索走 AMap；XXL-JOB 是可选调度，不是本地默认启动项。
+**仅演示 / 未接入运行路径**：支付默认走 `MOCK` 渠道，支付宝/微信适配器需要真实商户凭证和公网 HTTPS 回调；PostGIS 容器仍启动，但只作为 `mapimport` 的桂林 OSM 导入源，Discovery 运行路径按 `MAP_SERVICE_PROVIDER` 使用 `amap` / `local` / `hybrid`（本地数据来自 MongoDB）；XXL-JOB 是可选调度，不是本地默认启动项。
 
 ### 亮点一：支付按 task 建单，靠唯一活跃单和接单门禁守住一致性
 
@@ -95,18 +97,29 @@ CityFlow 是给校园和园区里的用户、兼职骑手、周边商家与平�
 - 关键实现：`app/payment/application/payment/payment_service.go`、`internal/migrations/service/payment_001_payment.sql`
 - 验证：`GET /api/v1/tasks/d5a5.../payment` 返回支付 `PAID`、结算 `PAID`；`go test ./app/payment/... ./app/task/...`
 
-### 亮点二：位置先写 Redis 热状态，再按批归档 MySQL
+### 亮点二：位置先写 Redis 热状态，再按批归档 MongoDB
 
 **业务问题**：骑手大约每 10 秒上报一次位置。如果每次都同步写 MySQL，任务地图、开放池和历史轨迹会被同一张表的高频写拖慢；但只写 Redis 又会在进程重启或缓存淘汰后丢掉可追溯的履约证据。
 
-**设计选择**：上报先走 Redis Lua，一次性更新位置快照、GEO 索引、已见集合和待归档 ZSET；`TrackArchiver` 每 5 秒取一批待归档位置，发布 `rider.track.batch.v1`，消费者写 `rider_track_points` 后再从 ZSET 移除。MySQL 侧用 `(rider_id, version)` 唯一键兜住重复投递，启动时还会扫描旧格式的 `track:rider:*` 回填。
+**设计选择**：上报先走 Redis Lua，一次性更新位置快照、GEO 索引、已见集合和待归档 ZSET；`TrackArchiver` 每 5 秒取一批待归档位置，发布 `rider.track.batch.v1`，Tracking 自己的 `tracking.track-archive` 消费者批量 upsert 到 MongoDB `cityflow_tracking.rider_track_points`，确认写成功后再从 ZSET 移除。归档文档用确定性 `_id = "rider_id:version"` 和唯一 `(rider_id, version)` 索引吸收重复投递，集合级写确认 `w: "majority"`；历史查询仍由 Tracking 按任务时间窗和权限合并读取 MongoDB 归档与 Redis 待归档点。
 
 **证据**：
 - 入口：`app/gateway/cmd/api/internal/handler/tracking.go`
-- 关键实现：`app/tracking/application/tracking/tracking_service.go`、`app/tracking/cmd/rpc/internal/svc/track_archive.go`、`app/tracking/cmd/rpc/internal/stream/stream.go`
-- 验证：用骑手令牌上报一次 `simulated` 位置后，`cityflow_tracking.rider_track_points` 出现 1 条记录，`rider_id=...0003`；进行中任务 WSS 返回 101，已完成任务返回 404
+- 关键实现：`app/tracking/application/tracking/tracking_service.go`、`app/tracking/internal/adapter/mongo/store.go`、`app/tracking/cmd/rpc/internal/svc/track_archive.go`、`app/tracking/cmd/rpc/internal/stream/stream.go`
+- 验证：2026-12-18 本地实测骑手上报一点后，MongoDB `cityflow_tracking.rider_track_points` 出现 `_id=00000000-0000-4000-8000-000000000003:1797573704503`，Redis 待归档键被清空，管理员历史接口返回该点；`go test ./app/tracking/...` 通过
 
-### 亮点三：评价目标只认真实商家，骑手统计回到任务事实
+### 亮点三：MongoDB 保存桂林地图空间数据，商家地图投影按版本幂等同步
+
+**业务问题**：地图搜索、附近地点、行政边界和商家视野如果全靠高德在线服务，受配额与授权限制，也无法与平台自有商家和评价聚合；把整张底图瓦片塞进数据库又只会放大存储和备份开销。商家位置以 MySQL 为准，还需要一个可重建的地图读模型。
+
+**设计选择**：Discovery 的 `MAP_SERVICE_PROVIDER` 支持 `amap`、`local`、`hybrid`；`local`/`hybrid` 从 MongoDB `cityflow_discovery` 读取本地 POI、道路和行政区（GeoJSON WGS84 + `2dsphere`），底图瓦片仍由前端 SDK 在线加载。桂林 OSM 数据由 `app/discovery/cmd/mapimport` 从 PostGIS 导入源批量写入，按 `source_version` 清理旧批次。商家新增/改位/上下架在 MySQL 事务里写 `discovery_outbox`，Discovery 消费 `merchant.changed.v1` 按 `source_version` 幂等投影到 `merchant_geo`；`/api/v1/map/merchants` 支持 `west/south/east/north/zoom` 视野参数，MongoDB 不可用时回退 MySQL，另提供 `merchantgeorebuild` 临时集合重建后 `renameCollection` 原子切换。高德结果缓存由 `MAP_AMAP_CACHE_ALLOWED`（默认关闭）显式授权，继续使用 Redis 独立预算。
+
+**证据**：
+- 入口：`app/discovery/cmd/rpc/internal/svc/mapservice.go`、`app/discovery/cmd/rpc/internal/logic/mapMerchantsLogic.go`、`app/gateway/cmd/api/internal/handler/discovery.go`
+- 关键实现：`app/discovery/internal/adapter/mongo/{store,schema,local,merchant,import}.go`、`app/discovery/cmd/mapimport/main.go`、`app/discovery/cmd/merchantgeorebuild/main.go`、`internal/platform/mongodb/mongodb.go`
+- 验证：2026-12-18 本地实测 `mapimport` 写入 POI 2,036、道路 40,094、行政区 18；`merchantgeorebuild` 重建 1 家演示商家；商家资料 PUT 后 MySQL revision 3 与 `merchant_geo.source_version=3` 一致；`GET /api/v1/map/merchants?west=110.25&south=25.24&east=110.40&north=25.32&zoom=14` 返回该商家、远处 bbox 返回空数组、`west=abc` 返回 400；`go test ./app/discovery/... ./internal/platform/maps/...` 通过
+
+### 亮点四：评价目标只认真实商家，骑手统计回到任务事实
 
 **业务问题**：地图 POI 曾被直接当成商家，用户在已完成任务里写“商家评价”，结果写进了平台评价审计，商家端却看不到；骑手的 `completed_tasks` 又依赖一个没人维护的旧列，完成 3 单仍显示 0 单，任务卡上的评价数也和评价区对不上。
 
@@ -117,7 +130,7 @@ CityFlow 是给校园和园区里的用户、兼职骑手、周边商家与平�
 - 关键实现：`app/discovery/application/review/merchant_reviews.go`、`app/task/internal/adapter/mysql/rider_repository.go`
 - 验证：`POST /api/v1/tasks/d5a5.../merchant-review-target` 返回 400；`GET /api/v1/riders/me` 返回 `completed_tasks:3`；`GET /api/v1/tasks/6a946.../rider` 返回 `completed_tasks:3, review_count:1`；任务详情截图显示 5 星与“送得很快，沟通清楚。”
 
-### 亮点四：本地事务写 Outbox，消费者用 inbox 和唯一键做幂等
+### 亮点五：本地事务写 Outbox，消费者用 inbox 和唯一键做幂等
 
 **业务问题**：任务完成、取消、支付回调、结算之间如果直接双写数据库和 MQ，进程在写完数据库、还没发消息时崩掉，就会出现“任务完成了但通知没发、结算没建”；消息重复投递又会造成重复结算或重复退款。
 
@@ -179,15 +192,18 @@ flowchart LR
     D --> DB
     P --> DB
     PR --> DB
-    TR --> DB
+    D --> Mongo[(MongoDB 8<br/>cityflow_discovery<br/>cityflow_tracking)]
+    TR --> Mongo
+    DB -. Outbox 事件 .-> MQ
+    MQ -. merchant.changed.v1 .-> D
 ```
 
 | 层 | 职责 | 关键模块 | 不负责什么 |
 |---|---|---|---|
 | 入口层 | 鉴权、路由、限流、静态页面、WSS 代理 | `app/gateway` | 不拥有任务/支付状态；不替下游做业务校验 |
-| 业务层 | 账号、任务状态机与站内收件箱、商家与地图、支付/结算、优惠券、位置、点赞 | `identity`、`task`、`discovery`、`payment`、`promotion`、`tracking`、`reaction` | 不读别的服务的表，不 import 别的服务的 domain |
-| 异步 / 任务层 | Outbox 投递、inbox 去重、轨迹归档、点赞投影、结算重试 | Task outbox relay、Payment settlement worker、Tracking TrackArchiver、Reaction projector | 不是唯一数据源；消息丢失必须能从业务表/待归档队列恢复 |
-| 数据层 | 持久化、热状态、消息 | MySQL、Redis、RabbitMQ | 不反向调用业务接口，不承担业务规则 |
+| 业务层 | 账号、任务状态机与站内收件箱、商家与地图、支付/结算、优惠券、位置、点赞 | `identity`、`task`、`discovery`、`payment`、`promotion`、`tracking`、`reaction` | 不读别的服务的表或集合，不 import 别的服务的 domain |
+| 异步 / 任务层 | Outbox 投递、inbox 去重、轨迹归档、商家投影、点赞投影、结算重试 | Task/Discovery outbox relay、Payment settlement worker、Tracking TrackArchiver、Discovery merchant-geo consumer、Reaction projector | 不是唯一数据源；消息丢失必须能从业务表/待归档队列/重建命令恢复 |
+| 数据层 | 持久化、热状态、消息 | MySQL、MongoDB、Redis、RabbitMQ/Kafka | 不反向调用业务接口，不承担业务规则 |
 
 完整服务清单和数据所有权见 [`docs/architecture/microservices.md`](docs/architecture/microservices.md)。
 
@@ -263,19 +279,23 @@ flowchart LR
 # 1. 准备本地配置（两个文件都已被 .gitignore 忽略）
 Copy-Item configs/local.env.example .env
 Copy-Item deploy/.env.example deploy/.env
-# 按本机情况填写 .env 与 deploy/.env 中的数据库、Redis、RabbitMQ、JWT 配置
+# 按本机情况填写 .env 与 deploy/.env 中的 MySQL、MongoDB、Redis、MQ、JWT 配置
 
-# 2. 启动基础设施
+# 2. 启动基础设施（MySQL / MongoDB / Redis / PostGIS / RabbitMQ / Kafka）
 docker compose -f deploy/docker-compose.yml up -d
 
 # 3. 建库、构建并启动 8 个进程
 .\scripts\microservices\start-local.ps1 -Build -SkipDocker
 
-# 4. 打开
+# 4. 首次导入桂林地图数据与商家投影（需要 PostGIS 导入源）
+go run ./app/discovery/cmd/mapimport
+go run ./app/discovery/cmd/merchantgeorebuild
+
+# 5. 打开
 # http://localhost:8087/login
 ```
 
-`start-local.ps1` 会调用 `scripts/db/init-service-databases.ps1` 创建 6 个服务库和账号，声明 MQ 拓扑，按依赖顺序启动服务，最后等待 Gateway 的 `/readyz`。如果 Docker 基础设施已经在运行，可以保留 `-SkipDocker`。
+`start-local.ps1` 会调用 `scripts/db/init-service-databases.ps1` 创建 5 个 MySQL 服务库和账号，声明 MQ 拓扑，按依赖顺序启动服务，最后等待 Gateway 的 `/readyz`。MongoDB 容器首次创建数据卷时执行 `deploy/mongo-init.js` 创建 `discovery_app` / `tracking_app` 两个账号（各授本库 `readWrite` + `dbAdmin`）；Discovery 和 Tracking 启动时自动创建集合、校验器和索引。如果 Docker 基础设施已经在运行，可以保留 `-SkipDocker`。
 
 演示账号密码统一为 `cityflow123`：
 
@@ -306,7 +326,7 @@ $body = @{ email = 'user@cityflow.local'; password = 'cityflow123' } | ConvertTo
 .\scripts\check.ps1
 ```
 
-**预期结果**：`/readyz` 返回 `{"status":"ok"}`；登录返回 `林知夏`；`check.ps1` 输出 `All checks passed.` 测试依赖本机 Redis/MySQL，按 `.env` 配置 `CITYFLOW_TEST_REDIS_ADDR` 与 `CITYFLOW_TEST_TRACKING_DSN` 后再跑全量用例。
+**预期结果**：`/readyz` 返回 `{"status":"ok"}`；登录返回 `林知夏`；`check.ps1` 输出 `All checks passed.` 测试依赖本机 Redis/MySQL/MongoDB 集成环境：按 `.env` 配置 `CITYFLOW_TEST_REDIS_ADDR`（以及可选的 `CITYFLOW_PROMOTION_TEST_DSN`、`CITYFLOW_LOCK_TEST_DSN`）后再跑全量用例；未设置时相关集成用例自动跳过。
 
 ## 十、工程难题
 
@@ -387,6 +407,8 @@ $body = @{ email = 'user@cityflow.local'; password = 'cityflow123' } | ConvertTo
 - 支付默认使用 `MOCK` 渠道，支付宝/微信适配器虽然已按渠道接口接入，但需要真实商户凭证和公网 HTTPS 回调才能用于生产；当前不构成真实资金流，也不自建资金池。
 - 位置实时广播是单 Gateway 进程内的事件总线；多个 API 实例同时运行时，需要 Redis Pub/Sub 或其他桥接，当前没有做跨实例推送。
 - 开放池的付款可见性过滤是逐任务调用 Payment，分页一页最多会产生一页数量的 RPC；没有批量查询接口，当前按校园规模可以接受，任务量上来后需要改成批量校验。
+- MongoDB 在本地 Compose 是单节点，不具备副本容错；生产归档要采用副本集并保持 `w: "majority"` 写确认，容量结论尚未压测，不预先承诺。地图 2dsphere 只承担附近/范围/相交查询，路线规划仍是小规模内存路网验证，不是完整路网拓扑引擎。
+- 商家地图投影消费者在本地联调中曾出现启动初期首条事件未消费、重启后恢复的现象，原因未完全定位；目前依赖 outbox 重试和 `merchantgeorebuild` 重建兜底。
 
 ## 十二、文档
 

@@ -30,6 +30,29 @@ services:
       timeout: 3s
       retries: 20
 
+  # 单节点开发实例：本地地图空间数据（Discovery）与轨迹归档（Tracking）共用
+  # 一个集群，但各自独立数据库和账号（mongo-init.js 建库建号）。生产持久归档
+  # 需要副本集，w:"majority" 和 retryable writes 在单节点上没有容错语义。
+  mongo:
+    image: mongo:8.0
+    container_name: cityflow-mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: cityflow
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_ROOT_PASSWORD:?set MONGO_ROOT_PASSWORD in deploy/.env}
+      MONGO_DISCOVERY_PASSWORD: ${MONGO_DISCOVERY_PASSWORD:?set MONGO_DISCOVERY_PASSWORD in deploy/.env}
+      MONGO_TRACKING_PASSWORD: ${MONGO_TRACKING_PASSWORD:?set MONGO_TRACKING_PASSWORD in deploy/.env}
+    ports:
+      - "127.0.0.1:${MONGO_PORT:-27018}:27017"
+    volumes:
+      - cityflow_mongo_data:/data/db
+      - ./mongo-init.js:/docker-entrypoint-initdb.d/01-cityflow-users.js:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval \"db.adminCommand('ping').ok\" -u cityflow -p $${MONGO_INITDB_ROOT_PASSWORD} --authenticationDatabase admin | grep -q 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   postgis:
     image: postgis/postgis:16-3.4
     container_name: cityflow-postgis
@@ -105,5 +128,6 @@ services:
 volumes:
   cityflow_mysql_data:
   cityflow_redis_data:
+  cityflow_mongo_data:
   cityflow_rabbitmq_data:
   cityflow_kafka_data:

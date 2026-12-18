@@ -115,7 +115,7 @@ func (d *DB) SQL() *sql.DB {
 
 func MigrateService(ctx context.Context, db *DB, service string) error {
 	switch service {
-	case "identity", "task", "discovery", "payment", "promotion", "notification", "tracking":
+	case "identity", "task", "discovery", "payment", "promotion", "notification":
 	default:
 		return fmt.Errorf("unsupported service migration %q", service)
 	}

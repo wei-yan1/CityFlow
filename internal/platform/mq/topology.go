@@ -52,6 +52,8 @@ func CityFlowTopology() Topology {
 				{Name: "task.inbox", Bindings: []string{"task.created.v1", "task.completed.v1", "task.cancelled.v1"}},
 				// Tracking archives rider location batches.
 				{Name: "tracking.track-archive", Bindings: []string{"rider.track.batch.v1"}},
+				// Discovery projects merchant profiles into MongoDB's merchant_geo.
+				{Name: "discovery.merchant-geo", Bindings: []string{"merchant.changed.v1"}},
 			},
 		},
 		{

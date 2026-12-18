@@ -30,7 +30,7 @@ service Discovery {
   rpc UploadImage(UploadRequest) returns (JsonReply);
 
   rpc MapConfig(Empty) returns (JsonReply);
-  rpc MapMerchants(Empty) returns (JsonReply);
+  rpc MapMerchants(QueryRequest) returns (JsonReply);
   rpc MapSearch(QueryRequest) returns (JsonReply);
   rpc MapNearby(QueryRequest) returns (JsonReply);
   rpc MapRiding(QueryRequest) returns (JsonReply);

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -138,27 +139,47 @@ func (s *Store) CreateMerchant(ctx context.Context, userID string, request merch
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now().UTC()
 	record := merchantRecord{
 		ID: id, UserID: userID, Name: request.Name, Description: optionalString(request.Description),
 		Phone: optionalString(request.Phone), Address: request.Address, AMAPPOIID: optionalString(request.AMAPPOIID), Latitude: request.Latitude,
 		Longitude: request.Longitude, BusinessStatus: request.BusinessStatus, ServiceTypes: serviceTypes,
 		CapacityPerHour: request.CapacityPerHour, BusinessHours: "{}",
+		Revision: 1, CreatedAt: now, UpdatedAt: now,
 	}
-	restored := s.db.ORM.WithContext(ctx).Model(&merchantRecord{}).Where("user_id = ? AND is_archived = ?", userID, true).Updates(map[string]any{
-		"store_name": request.Name, "description": optionalString(request.Description), "contact_phone": optionalString(request.Phone), "address": request.Address,
-		"amap_poi_id": optionalString(request.AMAPPOIID),
-		"latitude":    request.Latitude, "longitude": request.Longitude, "business_status": request.BusinessStatus, "service_types": serviceTypes, "capacity_per_hour": request.CapacityPerHour, "is_archived": false,
+	var profile *merchant.Profile
+	err = s.db.ORM.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		restored := tx.Model(&merchantRecord{}).Where("user_id = ? AND is_archived = ?", userID, true).Updates(map[string]any{
+			"store_name": request.Name, "description": optionalString(request.Description), "contact_phone": optionalString(request.Phone), "address": request.Address,
+			"amap_poi_id": optionalString(request.AMAPPOIID),
+			"latitude":    request.Latitude, "longitude": request.Longitude, "business_status": request.BusinessStatus, "service_types": serviceTypes, "capacity_per_hour": request.CapacityPerHour, "is_archived": false,
+			"revision": gorm.Expr("revision + 1"), "updated_at": now,
+		})
+		if restored.Error != nil {
+			return restored.Error
+		}
+		var saved merchantRecord
+		if restored.RowsAffected > 0 {
+			if err := tx.Where("user_id = ?", userID).Take(&saved).Error; err != nil {
+				return err
+			}
+		} else {
+			if err := tx.Create(&record).Error; err != nil {
+				return writeError(err)
+			}
+			saved = record
+		}
+		item, err := toMerchant(saved)
+		if err != nil {
+			return err
+		}
+		profile = item
+		return enqueueMerchantProjection(tx, merchant.NewProjectionUpsert(*item), now)
 	})
-	if restored.Error != nil {
-		return nil, restored.Error
+	if err != nil {
+		return nil, err
 	}
-	if restored.RowsAffected > 0 {
-		return s.MerchantForUser(ctx, userID)
-	}
-	if err := s.db.ORM.WithContext(ctx).Create(&record).Error; err != nil {
-		return nil, writeError(err)
-	}
-	return s.MerchantForUser(ctx, userID)
+	return profile, nil
 }
 
 func (s *Store) UpdateMerchant(ctx context.Context, userID string, request merchant.UpdateRequest) (*merchant.Profile, error) {
@@ -166,38 +187,61 @@ func (s *Store) UpdateMerchant(ctx context.Context, userID string, request merch
 	if err != nil {
 		return nil, err
 	}
-	result := s.db.ORM.WithContext(ctx).Model(&merchantRecord{}).
-		Where("user_id = ? AND is_archived = ?", userID, false).
-		Updates(map[string]any{
-			"store_name": request.Name, "description": optionalString(request.Description),
-			"contact_phone": optionalString(request.Phone), "address": request.Address,
-			"amap_poi_id": optionalString(request.AMAPPOIID),
-			"latitude":    request.Latitude, "longitude": request.Longitude,
-			"business_status": request.BusinessStatus, "service_types": serviceTypes,
-			"capacity_per_hour": request.CapacityPerHour,
-		})
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	if result.RowsAffected == 0 {
-		if _, err := s.MerchantForUser(ctx, userID); err != nil {
-			return nil, err
+	now := time.Now().UTC()
+	var profile *merchant.Profile
+	err = s.db.ORM.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&merchantRecord{}).
+			Where("user_id = ? AND is_archived = ?", userID, false).
+			Updates(map[string]any{
+				"store_name": request.Name, "description": optionalString(request.Description),
+				"contact_phone": optionalString(request.Phone), "address": request.Address,
+				"amap_poi_id": optionalString(request.AMAPPOIID),
+				"latitude":    request.Latitude, "longitude": request.Longitude,
+				"business_status": request.BusinessStatus, "service_types": serviceTypes,
+				"capacity_per_hour": request.CapacityPerHour,
+				"revision":          gorm.Expr("revision + 1"), "updated_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
 		}
+		var saved merchantRecord
+		if err := tx.Where("user_id = ? AND is_archived = ?", userID, false).Take(&saved).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domain.ErrNotFound
+			}
+			return err
+		}
+		item, err := toMerchant(saved)
+		if err != nil {
+			return err
+		}
+		profile = item
+		return enqueueMerchantProjection(tx, merchant.NewProjectionUpsert(*item), now)
+	})
+	if err != nil {
+		return nil, err
 	}
-	return s.MerchantForUser(ctx, userID)
+	return profile, nil
 }
 
 func (s *Store) ArchiveMerchant(ctx context.Context, userID string) error {
-	result := s.db.ORM.WithContext(ctx).Model(&merchantRecord{}).
-		Where("user_id = ? AND is_archived = ?", userID, false).
-		Updates(map[string]any{"is_archived": true, "business_status": "CLOSED"})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return domain.ErrNotFound
-	}
-	return nil
+	now := time.Now().UTC()
+	return s.db.ORM.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var record merchantRecord
+		if err := tx.Where("user_id = ? AND is_archived = ?", userID, false).Take(&record).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return domain.ErrNotFound
+			}
+			return err
+		}
+		if err := tx.Model(&merchantRecord{}).Where("id = ?", record.ID).Updates(map[string]any{
+			"is_archived": true, "business_status": "CLOSED",
+			"revision": gorm.Expr("revision + 1"), "updated_at": now,
+		}).Error; err != nil {
+			return err
+		}
+		return enqueueMerchantProjection(tx, merchant.NewProjectionArchive(record.ID, record.Revision+1, now), now)
+	})
 }
 
 func (s *Store) FindMerchantByAMapPOI(ctx context.Context, poiID string) (*merchant.Profile, error) {

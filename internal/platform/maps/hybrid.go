@@ -25,7 +25,7 @@ type OnlineMapService interface {
 	VerifyPlace(context.Context, string) error
 }
 
-// Hybrid composes an online provider with the local PostGIS provider. The
+// Hybrid composes an online provider with the local MongoDB provider. The
 // online path wins when it returns a usable value; otherwise the local path
 // serves the request. Each method only supplies two closures to serve, so the
 // fallback policy lives in one place.

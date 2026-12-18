@@ -3,7 +3,8 @@ ListenOn: 127.0.0.1:8095
 StreamListen: 127.0.0.1:8093
 Mode: dev
 Timeout: 10000
-DataSource: ""
+MongoURI: ""
+MongoDatabase: ""
 JWTSecret: ""
 RabbitMQURL: ""
 RedisAddr: ""

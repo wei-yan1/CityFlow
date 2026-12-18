@@ -73,7 +73,7 @@ func (s *DiscoveryServer) MapConfig(ctx context.Context, in *pb.Empty) (*pb.Json
 	return l.MapConfig(in)
 }
 
-func (s *DiscoveryServer) MapMerchants(ctx context.Context, in *pb.Empty) (*pb.JsonReply, error) {
+func (s *DiscoveryServer) MapMerchants(ctx context.Context, in *pb.QueryRequest) (*pb.JsonReply, error) {
 	l := logic.NewMapMerchantsLogic(ctx, s.svcCtx)
 	return l.MapMerchants(in)
 }

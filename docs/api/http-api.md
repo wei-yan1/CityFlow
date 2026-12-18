@@ -164,14 +164,14 @@ OPEN → CLAIMED → ARRIVED → PROCESSING → COMPLETED
 
 常见状态码：`400` 参数错误，`401` 登录失效或账号停用，`403` 角色/资源权限不足，`404` 不存在或已归档，`409` 重复数据或状态冲突，`500` 服务内部错误，`503` 数据库未就绪。响应头 `X-Request-ID` 可用于日志定位。
 
-## 地图与位置（2026-11-08）
+## 地图与位置（2026-12-18）
 
 | 方法 | 路径 | 权限与用途 |
 |---|---|---|
 | GET | `/api/v1/map/config` | 登录后获取提供商、JS API 配置、瓦片地址、署名与搜索/路线开关，不返回后端 Web 服务 Key |
-| GET | `/api/v1/map/search?keywords=人民广场&city=上海` | 登录后搜索地点；关键词 2–100 字，城市可选、最多 50 字；返回 GCJ02 地点（数据源可为高德或本地 PostGIS） |
+| GET | `/api/v1/map/search?keywords=人民广场&city=上海` | 登录后搜索地点；关键词 2–100 字，城市可选、最多 50 字；返回 GCJ02 地点（数据源为高德或 MongoDB 本地 POI，取决于 `MAP_SERVICE_PROVIDER`） |
 | POST | `/api/v1/map/riding` | 登录后规划骑行/电动车/驾车路线；输入/输出均为明确标识的 GCJ02 |
-| GET | `/api/v1/map/merchants?limit=100&offset=0` | 登录后分页获取营业中商家的地图投影，不返回账号或后台字段 |
+| GET | `/api/v1/map/merchants?west=110.25&south=25.24&east=110.40&north=25.32&zoom=14` | 登录后按地图视野返回营业中商家的地图投影（WGS84 坐标、商家公开字段）；`west/south/east/north/zoom` 均为可选数值，至少传一个即按视野查询，非数值返回 400「地图范围参数格式不正确」；全部省略时返回最多 200 家营业中商家 |
 | POST | `/api/v1/riders/me/location` | 骑手上报 `latitude`、`longitude`、`accuracy`、ISO8601 `observed_at` |
 | GET | `/api/v1/tasks/{taskId}/location` | 活动任务的创建用户、关联骑手或管理员获取当前位置快照 |
 | GET | `/api/v1/tasks/{taskId}/history?after=0&limit=100&display=true` | 该任务创建用户、关联骑手、管理员查看骑手历史；任务结束后仍可查询 |
@@ -182,11 +182,11 @@ OPEN → CLAIMED → ARRIVED → PROCESSING → COMPLETED
 
 骑行请求示例：`{"coordinate_system":"GCJ02","origin":{"latitude":31.23,"longitude":121.47},"destination":{"latitude":31.24,"longitude":121.48}}`。响应包含 `provider`（`amap` 或 `local`）、`coordinate_system=GCJ02`、`mode=bicycling`、`coordinates` 点数组、`distance_meters`、`duration_seconds` 和 `instructions`。搜索响应包含 `provider`、`coordinate_system` 与 `data` 地点数组。未配置服务返回 503；数据源连接、权限、配额或路线失败返回 502；参数错误返回 400。
 
-位置上报最短间隔 10 秒，超频返回 429 和 `Retry-After`；旧定位返回 409；Redis 故障返回 503。`task_id` 只是实时标注，不再用于解析历史归属；即使任务已完成，带旧 `task_id` 的上报仍会更新骑手快照和待归档轨迹，不会返回 404。当前位置快照和待归档轨迹先原子写入 Redis，RabbitMQ 归档器再异步写入 MySQL；上报成功不代表 MySQL 已经落库。
+位置上报最短间隔 10 秒，超频返回 429 和 `Retry-After`；旧定位返回 409；Redis 故障返回 503。`task_id` 只是实时标注，不再用于解析历史归属；即使任务已完成，带旧 `task_id` 的上报仍会更新骑手快照和待归档轨迹，不会返回 404。当前位置快照和待归档轨迹先原子写入 Redis，MQ 归档器再异步批量写入 MongoDB `cityflow_tracking.rider_track_points`；上报成功不代表 MongoDB 已经落库。
 
-历史接口返回 `data` 原始 WGS84 记录、`coordinate_system=WGS84`、`next_cursor`、`has_more`，每页 1–500 点，默认 100；非法游标/页大小返回 400。每点有 `id`、`task_id`、`rider_id`、经纬度、`accuracy`、`observed_at`、`updated_at` 和 `version`。服务端从 `task_events` 的 `CLAIMED/COMPLETED/CANCELLED` 推导任务时间窗，再合并查询 MySQL 归档和 Redis 待归档点；`task_id` 不决定归属。历史读取继续遵循任务权限，其他用户和无关骑手不能读取；任务结束后仍可查询，MySQL 归档当前永久保留，Redis 待归档成员在对应点提交成功后删除。
+历史接口返回 `data` 原始 WGS84 记录、`coordinate_system=WGS84`、`next_cursor`、`has_more`，每页 1–500 点，默认 100；非法游标/页大小返回 400。每点有 `id`、`task_id`、`rider_id`、经纬度、`accuracy`、`observed_at`、`updated_at` 和 `version`。服务端从 `task_events` 的 `CLAIMED/COMPLETED/CANCELLED` 推导任务时间窗，再合并查询 MongoDB 归档和 Redis 待归档点；`task_id` 不决定归属。历史读取继续遵循任务权限，其他用户和无关骑手不能读取；任务结束后仍可查询，MongoDB 归档当前永久保留，Redis 待归档成员在对应点归档成功后删除。
 
-`display=true` 额外返回 `display`，包含 `segments`、`rejected_points`、`gaps`、`notice`、`attribution`；各段 `coordinates` 为 WGS84，`mode=road_matched` 是道路匹配结果并带置信度，`mode=observed` 是降级定位连线，应以虚线区分；段间不强行连线。匹配失败不影响原始记录查询；MySQL 或 Redis 任一路读取失败时降级到另一路，两路都不可用返回 503。
+`display=true` 额外返回 `display`，包含 `segments`、`rejected_points`、`gaps`、`notice`、`attribution`；各段 `coordinates` 为 WGS84，`mode=road_matched` 是道路匹配结果并带置信度，`mode=observed` 是降级定位连线，应以虚线区分；段间不强行连线。匹配失败不影响原始记录查询；MongoDB 或 Redis 任一路读取失败时降级到另一路，两路都不可用返回 503。
 
 WebSocket 在握手 subprotocol 中使用 `cityflow` 和 `bearer.<JWT>`，保留同源检查；消息形如 `{"type":"rider.location_changed","task_id":"...","position":{"rider_id":"...","latitude":31.2,"longitude":121.4,"version":123,"observed_at":"...","updated_at":"...","accuracy":10}}`。快照过期时发送 `rider.location_unavailable`。任务结束、令牌过期或权限失效时连接关闭。
 

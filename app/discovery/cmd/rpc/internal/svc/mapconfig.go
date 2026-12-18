@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // MapSettings is startup configuration owned by Discovery. It is never
@@ -22,20 +23,38 @@ type MapSettings struct {
 	AmapWebKey       string
 	TileURL          string
 	Attribution      string
+	// AmapAllowed mirrors MAP_AMAP_CACHE_ALLOWED / cache.amap_allowed. It is
+	// false by default: without an explicit authorization decision the
+	// provider response cache stores nothing (request coalescing and quotas
+	// still apply).
+	AmapAllowed bool
+	DistrictTTL time.Duration
+	SearchTTL   time.Duration
+	CityTTL     time.Duration
+	RouteTTL    time.Duration
 }
 
 type mapFileSettings struct {
-	Provider         string   `json:"provider"`
-	ServiceProvider  string   `json:"map_service_provider"`
-	DefaultCity      string   `json:"default_city"`
-	DefaultAdcode    string   `json:"default_adcode"`
-	DefaultLatitude  *float64 `json:"default_latitude"`
-	DefaultLongitude *float64 `json:"default_longitude"`
-	JSKey            string   `json:"amap_js_key"`
-	SecurityCode     string   `json:"amap_security_code"`
-	WebKey           string   `json:"amap_web_service_key"`
-	TileURL          *string  `json:"tile_url"`
-	Attribution      *string  `json:"attribution"`
+	Provider         string        `json:"provider"`
+	ServiceProvider  string        `json:"map_service_provider"`
+	DefaultCity      string        `json:"default_city"`
+	DefaultAdcode    string        `json:"default_adcode"`
+	DefaultLatitude  *float64      `json:"default_latitude"`
+	DefaultLongitude *float64      `json:"default_longitude"`
+	JSKey            string        `json:"amap_js_key"`
+	SecurityCode     string        `json:"amap_security_code"`
+	WebKey           string        `json:"amap_web_service_key"`
+	TileURL          *string       `json:"tile_url"`
+	Attribution      *string       `json:"attribution"`
+	Cache            *mapFileCache `json:"cache"`
+}
+
+type mapFileCache struct {
+	AmapAllowed     *bool `json:"amap_allowed"`
+	DistrictTTLSecs *int  `json:"district_ttl_seconds"`
+	SearchTTLSecs   *int  `json:"search_ttl_seconds"`
+	CityTTLSecs     *int  `json:"city_ttl_seconds"`
+	RouteTTLSecs    *int  `json:"route_ttl_seconds"`
 }
 
 func loadMapSettings(path string) (MapSettings, error) {
@@ -48,6 +67,11 @@ func loadMapSettings(path string) (MapSettings, error) {
 		CenterLongitude: 110.290,
 		TileURL:         "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
 		Attribution:     "© OpenStreetMap contributors",
+		AmapAllowed:     false,
+		DistrictTTL:     time.Hour,
+		SearchTTL:       time.Minute,
+		CityTTL:         10 * time.Minute,
+		RouteTTL:        time.Minute,
 	}
 	if path == "" {
 		path = "configs/map.local.json"
@@ -88,6 +112,15 @@ func loadMapSettings(path string) (MapSettings, error) {
 		if file.Attribution != nil {
 			settings.Attribution = *file.Attribution
 		}
+		if file.Cache != nil {
+			if file.Cache.AmapAllowed != nil {
+				settings.AmapAllowed = *file.Cache.AmapAllowed
+			}
+			applyTTLSeconds(&settings.DistrictTTL, file.Cache.DistrictTTLSecs)
+			applyTTLSeconds(&settings.SearchTTL, file.Cache.SearchTTLSecs)
+			applyTTLSeconds(&settings.CityTTL, file.Cache.CityTTLSecs)
+			applyTTLSeconds(&settings.RouteTTL, file.Cache.RouteTTLSecs)
+		}
 	}
 	overrideString(&settings.Provider, "MAP_PROVIDER")
 	overrideString(&settings.ServiceProvider, "MAP_SERVICE_PROVIDER")
@@ -98,6 +131,25 @@ func loadMapSettings(path string) (MapSettings, error) {
 	overrideString(&settings.AmapWebKey, "AMAP_WEB_SERVICE_KEY")
 	overrideString(&settings.TileURL, "MAP_TILE_URL")
 	overrideString(&settings.Attribution, "MAP_ATTRIBUTION")
+	if value, ok := os.LookupEnv("MAP_AMAP_CACHE_ALLOWED"); ok {
+		parsed, err := strconv.ParseBool(strings.TrimSpace(value))
+		if err != nil {
+			return MapSettings{}, fmt.Errorf("MAP_AMAP_CACHE_ALLOWED must be true or false")
+		}
+		settings.AmapAllowed = parsed
+	}
+	if err := overrideTTLSeconds(&settings.DistrictTTL, "MAP_DISTRICT_TTL_SECONDS"); err != nil {
+		return MapSettings{}, err
+	}
+	if err := overrideTTLSeconds(&settings.SearchTTL, "MAP_SEARCH_TTL_SECONDS"); err != nil {
+		return MapSettings{}, err
+	}
+	if err := overrideTTLSeconds(&settings.CityTTL, "MAP_CITY_TTL_SECONDS"); err != nil {
+		return MapSettings{}, err
+	}
+	if err := overrideTTLSeconds(&settings.RouteTTL, "MAP_ROUTE_TTL_SECONDS"); err != nil {
+		return MapSettings{}, err
+	}
 	if value, ok := os.LookupEnv("MAP_DEFAULT_LATITUDE"); ok {
 		parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 		if err != nil {
@@ -134,4 +186,23 @@ func overrideString(target *string, name string) {
 	if value, ok := os.LookupEnv(name); ok {
 		*target = strings.TrimSpace(value)
 	}
+}
+
+func applyTTLSeconds(target *time.Duration, seconds *int) {
+	if seconds != nil && *seconds > 0 {
+		*target = time.Duration(*seconds) * time.Second
+	}
+}
+
+func overrideTTLSeconds(target *time.Duration, name string) error {
+	value, ok := os.LookupEnv(name)
+	if !ok {
+		return nil
+	}
+	parsed, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || parsed <= 0 {
+		return fmt.Errorf("%s must be a positive number of seconds", name)
+	}
+	*target = time.Duration(parsed) * time.Second
+	return nil
 }

@@ -18,6 +18,9 @@ type Profile struct {
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
 	Archived        bool      `json:"-"`
+	// Revision 是 merchant_profiles.revision，每次写入自增；它作为地图投影
+	// 事件的 source_version，用来丢弃乱序到达的旧事件。
+	Revision int64 `json:"-"`
 }
 
 type UpdateRequest struct {

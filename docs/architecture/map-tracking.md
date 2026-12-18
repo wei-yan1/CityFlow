@@ -1,12 +1,14 @@
 # 地图、骑行路线与骑手位置
 
-更新日期：2026-11-09。
+更新日期：2026-12-18。
+
+> 2026-12-18 起，地图空间数据（POI / 道路 / 行政区）和商家地图投影改由 Discovery 的 MongoDB 承担，骑手历史轨迹归档改由 Tracking 的 MongoDB 承担；PostGIS 仅作为一次性导入源保留，Tracking 的 MySQL 归档已删除。当前实现以文末《MongoDB 地图空间数据与轨迹归档（2026-12-18）》为准，前面按日期记录的历史章节保留原样。
 
 ## 当前实现
 
 地图支持高德 JS API 2.0 和 Leaflet 1.9.4 两种提供商。本机 `configs/map.local.json` 已选择高德，使用真实国内底图、地点搜索与骑行路线。未配置时采用 Leaflet + OpenStreetMap；瓦片地址可配置，保留署名，不批量预取或离线下载。公共瓦片用于轻量演示，生产部署应根据供应商政策配置自己的来源。Leaflet 许可证保存在 `web/assets/vendor/leaflet/LICENSE`。
 
-地图数据来源与渲染提供商相互独立：Discovery 当前只装配 `MAP_SERVICE_PROVIDER=amap` 的高德在线服务；`maps.Local`/`maps.Hybrid` 与 PostGIS 桂林图层代码保留，但尚未接入 `ServiceContext`，配置 `local`/`hybrid` 不会改变实际 provider。差异设计见 `docs/architecture/map-local-services.md`。
+地图数据来源与渲染提供商相互独立：Discovery 按 `MAP_SERVICE_PROVIDER` 实际装配 `amap`、`local` 或 `hybrid` 数据源；`local` 读取 MongoDB 的桂林 POI、道路、行政区和内存路网图，`hybrid` 先请求高德，高德失败、配额耗尽或返回空结果时回退 MongoDB。底图瓦片仍由地图 SDK 在线加载，不入库。
 
 用户、骑手和平台页面共用地图组件。标记按实体 ID 缓存在浏览器 Map 中；Leaflet 骑手位置使用移植自 Fleet-Ops 的标记动画，高德使用 SDK MoveAnimation，并遵循同一适配器接口。方向箭头随移动方向更新，文字标签保持直立。支持商家点、任务取送点、浏览器自身位置和授权骑手位置。新任务可点击地图选点，或显式搜索 POI 并选作取件/送达点，地址文字同时回填；单独输入地址文字不会自动调用地理编码。
 
@@ -243,3 +245,80 @@ Go 全量测试及 Redis 实测覆盖：100 并发同查、等待者取消、失
 附近地点查询使用现有统一地图服务：Redis 中相同坐标的结果未过期时复用，未命中或 Redis 不可用时调用高德；随后仍按桂林边界过滤并登记可信地点。附近查询默认缓存 5 分钟，随搜索缓存 TTL 配置，只有明确启用高德结果缓存才保存，缓存键哈希后存储。关键词、城市、边界和路线按各自既有准入及 TTL 策略处理；逆地址查询仍直接请求高德。
 
 缓存不能构成完整离线地图或离线地点库。项目目前没有可用于 Web 的离线地图包、离线 POI 地址索引，也未支持离线路线规划。平台商家由 MySQL 管理并可缓存到 Redis，其可用性仍取决于 CityFlow 服务是否可访问。
+
+
+## MongoDB 地图空间数据与轨迹归档（2026-12-18）
+
+本节是当前实现说明。前面章节中关于 PostGIS 运行时查询、`MAP_SERVICE_PROVIDER` 未接入、商家 MySQL 视野查询、`MAP_AMAP_CACHE_ALLOWED` 未接入和 Tracking MySQL 归档的描述已被本节取代。
+
+### 数据归属
+
+| 数据 | 权威存储 | 说明 |
+|---|---|---|
+| 商家资料、营业状态、媒体元数据、评价、已选地点可信快照 | Discovery MySQL | 事务事实来源；商家变更在同一事务写 `discovery_outbox` |
+| 本地 POI、道路几何、行政区边界 | Discovery MongoDB（`cityflow_discovery`） | 地图空间数据主存储，替代原 PostGIS 运行时查询 |
+| 商家地图投影 `merchant_geo` | Discovery MongoDB | 由 MySQL Outbox 事件异步投影，可随时从 MySQL 重建 |
+| 高德即时搜索结果 | 高德；获准缓存时暂存 Redis | 不因 MongoDB 可写就自动成为永久本地 POI |
+| 骑手当前位置快照、GEO、待归档队列 | Tracking Redis | 仍是实时高频率读写路径 |
+| 骑手历史轨迹 | Tracking MongoDB（`cityflow_tracking`） | 普通集合 `rider_track_points`，按 `(rider_id, version)` 幂等 |
+| 地图结果缓存、热点计数、供应商配额 | Redis `cityflow:{map-cache}:v2:` | 与 MongoDB 无关，底图瓦片不入库 |
+| 底图瓦片 | 高德 JS SDK 在线加载 | 不下载、不入库 |
+
+同一 MongoDB 部署包含两个逻辑库，由不同账号隔离：`cityflow_discovery` 只给 Discovery（`discovery_app`），`cityflow_tracking` 只给 Tracking（`tracking_app`）。跨服务读取仍走 RPC 和权限校验，不互相读写对方的库。本地开发端口为 `127.0.0.1:27018`。
+
+### Discovery 地图适配器
+
+- 连接与配置：`app/discovery/cmd/rpc/internal/svc/serviceContext.go` 从 `MongoURI`/`DISCOVERY_MONGO_URI`、`MongoDatabase`/`DISCOVERY_MONGO_DATABASE` 读取，库名默认 `cityflow_discovery`；启动时调用 `discoverymongo.Open` 校验连接并初始化集合。健康检查把 MySQL 和 MongoDB 错误分别包装为 `mysql: ...` / `mongo: ...`。
+- 适配器目录：`app/discovery/internal/adapter/mongo`，实现 `maps.LocalSource` 和 `MerchantGeoProjection`，不依赖其他服务的 domain。共享连接封装在 `internal/platform/mongodb`。
+- 集合与索引（启动时 `EnsureSchema` 幂等创建集合、`$jsonSchema` 校验器和索引；集合已存在时通过 `collMod` 同步校验器，索引按名字对齐）：
+  - `map_pois`：`location` `2dsphere`、`{category, name}`、唯一 `{source, source_id}`；
+  - `map_roads`：`geometry` `2dsphere`、唯一 `{source, source_id}`、`highway`；
+  - `map_admin_areas`：`geometry` `2dsphere`、唯一 `adcode`、`{level, name}`；
+  - `merchant_geo`：`location` `2dsphere`、`{business_status, category, name}`、稀疏唯一 `amap_poi_id`。
+- 应用账号除 `readWrite` 外需要 `dbAdmin`（限定在自己的库）：`collMod` 与商家投影重建使用的 `renameCollection` 不在 `readWrite` 角色里。`deploy/mongo-init.js` 创建账号时同时授予两个角色。
+- 坐标系约定：GeoJSON 固定 `[longitude, latitude]`，MongoDB 内统一 WGS84；高德 GCJ02 只在供应商适配器边界转换。
+- Provider 选择：`local` 只用 MongoDB 本地数据（缺 Mongo 时 `mapService` 为 nil，地图接口返回 503）；`hybrid` 先高德、失败或空结果回退本地（缺任一层时按现有可用层降级并打印 warning）；默认 `amap` 走高德在线。路网图在后台预热，供 `local`/`hybrid` 的骑行路线在内存图中做最短路。
+
+### 本地数据导入
+
+`go run ./app/discovery/cmd/mapimport` 从 PostGIS 的 `guilin_poi/guilin_road/guilin_admin/guilin_boundary` 读出桂林数据并批量替换写入 MongoDB。PostGIS 现在只是导入源，Discovery 运行时不再读取 PostGIS；`internal/platform/postgis` 已删除。工具支持 `-postgis-dsn`、`-mongo-uri`、`-mongo-database`、`-source-version`、`-timeout`，默认读取 `.env` 与 `configs/map.local.json`。每一批使用同一 `source_version`，写完后清理 `source_version` 不等于当前批次的旧记录；空名称、非法坐标和非法几何会跳过并计入报告。空库导入后仍需要手动执行一次工具，`start-local.ps1` 不会自动灌数据。
+
+2026-12-18 本地实测：PostGIS 表 `guilin_poi` 共 3,862 行，工具筛选出 2,127 条候选；道路 40,094、行政区 18。写入 MongoDB 后 `map_pois` 2,036（跳过 91 条空名称/无效记录）、`map_roads` 40,094、`map_admin_areas` 18；桂林市界 `adcode=450300` 的 `center` 与几何校验通过。
+
+### 商家地图投影
+
+商家新增、修改、归档在 Discovery MySQL 同一事务中递增 `merchant_profiles.revision` 并写入 `discovery_outbox`（`internal/migrations/service/discovery_014_merchant_projection_outbox.sql`）。`OutboxRelay` 发布 `merchant.changed.v1`，Discovery 自己的消费者（队列/消费组 `discovery.merchant-geo`，Kafka 下为 topic）按以下规则更新 `merchant_geo`：
+
+- `upsert` 使用确定性 `_id`（商家 ID）和过滤条件 `source_version < 事件版本` + `upsert`，乱序旧事件命中 `_id` 唯一键时视为已过期并忽略；
+- `archive` 只在事件版本不旧于现存文档时删除；
+- 事件只包含地图查询需要的字段，商家完整资料与评价仍以 MySQL 为准；投影短暂落后时商家页面仍读 MySQL。
+
+后台重建使用 `go run ./app/discovery/cmd/merchantgeorebuild`：从 MySQL 分页读取未归档商家写入临时集合 `merchant_geo_rebuild`，完成后用 `renameCollection(dropTarget)` 原子替换 `merchant_geo`，半成品不会暴露给查询。2026-12-18 本地实测重建 1 家演示商家（`桂电金鸡岭校园便利店`），修改资料后 revision 递增，outbox 事件在约 1 秒内投影到 `merchant_geo`。
+
+### 视野查询与缓存开关
+
+- `GET /api/v1/map/merchants` 接受 `west/south/east/north/zoom`，Gateway 解析校验后把 JSON 传给 Discovery `MapMerchants(QueryRequest)`；Discovery 构造 WGS84 `Bounds` 并优先查询 MongoDB `merchant_geo`（`$geoWithin` 多边形、仅 `OPEN`、`updated_at desc, _id asc`、最多 200 条并返回 `truncated`）；Mongo 不可用或查询失败时回退 MySQL 仓储。非数字、NaN/Inf 或非法范围返回 400；不带范围参数的旧请求保留兼容列表行为（最多 200 家营业商家）。
+- `MAP_AMAP_CACHE_ALLOWED` / `configs/map.local.json` 的 `cache.amap_allowed` 已接入 `GuardedAmap.PermitCache`，默认 `false`：未获授权时只保留请求合并、限流和超时，不把高德结果写入 Redis。本机配置显式设为 `true` 属于本地开发配置，示例配置保持 `false`。
+- 地图结果缓存仍使用 Redis 专属前缀 `cityflow:{map-cache}:v2:`，独立 128 MiB 预算（不修改 Redis 全局 maxmemory），singleflight、并发上限、供应商限流和 TTL 规则不变。高德底图瓦片仍由前端 SDK 加载。
+
+### Tracking 轨迹归档（MongoDB）
+
+- 配置：`TRACKING_MONGO_URI` / `MongoURI`、`TRACKING_MONGO_DATABASE` / `MongoDatabase`（默认 `cityflow_tracking`）；`TRACKING_DATABASE_DSN`、`app/tracking/internal/adapter/mysql`、`internal/migrations/service/tracking_*.sql` 已删除，`MigrateService` 不再注册 `tracking`。
+- 集合 `rider_track_points` 是普通集合（不是 Time Series）：`_id = "<rider_id>:<version>"`，字段 `rider_id`、`task_id`、`version`、`observed_at`、`updated_at`、`location`（GeoJSON Point，`[longitude, latitude]`）、`accuracy_meters`、`source`。启动时 `EnsureSchema` 创建 `$jsonSchema` 校验器与两个索引：唯一 `{rider_id, version}` 和 `{rider_id, observed_at, version}`；默认不建 `2dsphere`，仅当以后确实需要按区域反查历史时才增加。
+- 写入语义：集合级写关注 `w: "majority"`；归档消费者用 `ReplaceOneModel` + `upsert`、`ordered:false` 批量写，`(rider_id, version)` 唯一键和确定性 `_id` 吸收 MQ 重投；批量写出现重复键（11000）时按幂等成功处理，其余错误让消费者重试。单机开发实例上的 `majority` 等价于 `w:1`，生产持久归档应使用副本集以获得多数确认容错。
+- 处理顺序保持不变：上报原子写 Redis 快照/GEO/待归档 ZSET → `TrackArchiver` 每 5 秒批量发布 `rider.track.batch.v1` → Tracking 消费者写 MongoDB → 写入确认后删除 Redis 待归档成员。Mongo 写失败时保留 Redis 点并重试；Mongo 成功但 Redis 删除失败时，消息重投不会生成重复点。
+- 历史读取保持 `MergedTrackReader`：Mongo 归档 + Redis 待归档点按 ID 去重（归档优先）、按 `after` 分页，任务权限仍由 Task 归属校验；历史接口、游标与展示匹配逻辑不变。
+
+### 部署、账号与运维
+
+- `deploy/docker-compose.yml` 新增 `mongo` 服务（镜像 `mongo:8.0`，容器 `cityflow-mongo`，宿主机 `127.0.0.1:27018`，volume `cityflow_mongo_data`，健康检查走认证 `mongosh ping`）；`deploy/mongo-init.js` 在空数据卷首次启动时创建 `discovery_app` 和 `tracking_app` 账号。
+- `deploy/.env.example` 增加 `MONGO_PORT`、`MONGO_ROOT_PASSWORD`、`MONGO_DISCOVERY_PASSWORD`、`MONGO_TRACKING_PASSWORD`；根 `.env` 配置 `DISCOVERY_MONGO_URI/DISCOVERY_MONGO_DATABASE` 与 `TRACKING_MONGO_URI/TRACKING_MONGO_DATABASE`。
+- 单节点 Compose 仅用于本地开发；生产需要副本集、认证、定期备份和恢复演练。备份应分别覆盖 `cityflow_discovery` 与 `cityflow_tracking` 两个库；`merchant_geo` 可以从 MySQL 重建，`map_*` 可以从 PostGIS 重新导入，轨迹归档是权威历史数据必须备份。
+
+### 本轮验证（2026-12-18）
+
+- `go build ./...`、`go vet ./...`、受影响包单元测试（含 `mapMerchantsLogic` 5 个用例）和 `goctl api validate --api app/gateway/cmd/api/gateway.api` 通过。
+- Compose 启动 MySQL、Redis、MongoDB 8.0、RabbitMQ、Kafka、PostGIS 全部 healthy；Discovery 启动后创建 4 个集合、校验器和索引，Tracking 创建 `rider_track_points` 及索引。
+- `mapimport` 从真实 PostGIS 导入 2,036 POI / 40,094 道路 / 18 行政区；`merchantgeorebuild` 重建 1 家商家。
+- `GET /api/v1/map/merchants` 桂林范围内返回 MongoDB 投影的演示商家，范围外返回空数组，`west=abc` 返回 400；商家修改触发 outbox → Kafka → `merchant_geo` 版本更新（revision 2、3 均投影成功）。
+- 骑手上报一次 `device` 位置后，`rider_track_points` 出现对应文档，`GET /api/v1/tasks/{id}/history` 返回该记录。

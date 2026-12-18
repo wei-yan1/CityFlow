@@ -3,6 +3,7 @@ package svc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,7 +15,9 @@ import (
 	reviewservice "cityflow/app/discovery/application/review"
 	trustedservice "cityflow/app/discovery/application/trusted"
 	"cityflow/app/discovery/cmd/rpc/internal/config"
+	"cityflow/app/discovery/domain/merchant"
 	discoverymaps "cityflow/app/discovery/internal/adapter/maps"
+	discoverymongo "cityflow/app/discovery/internal/adapter/mongo"
 	discoverymysql "cityflow/app/discovery/internal/adapter/mysql"
 	discoveryredis "cityflow/app/discovery/internal/adapter/redis"
 	"cityflow/app/discovery/repository"
@@ -28,8 +31,10 @@ import (
 	"cityflow/internal/platform/authn"
 	"cityflow/internal/platform/cache"
 	"cityflow/internal/platform/maps"
+	platformmongo "cityflow/internal/platform/mongodb"
 	"cityflow/internal/platform/mq"
 	platformmysql "cityflow/internal/platform/mysql"
+	"cityflow/internal/platform/outboxservice"
 	"cityflow/internal/platform/rpcctx"
 	"cityflow/internal/platform/xxljob"
 
@@ -67,10 +72,14 @@ type ServiceContext struct {
 	ReviewSvc   *reviewservice.MerchantReviewService
 	CommentSvc  *reviewservice.CommentService
 	Trusted     *trustedservice.Service
-	Map         *discoverymaps.TrustedSearch
+	Map         MapService
 	MapCache    *cache.MapCache
 	MapPublic   MapPublic
 	UploadDir   string
+
+	// MerchantGeo 是 MongoDB 的商家地图投影（视野查询 + outbox 消费写入）。
+	// Mongo 未配置时为 nil，地图视野查询会退回 MySQL。
+	MerchantGeo MerchantGeoProjection
 
 	Identity  identityclient.Identity
 	Task      taskclient.Task
@@ -79,13 +88,19 @@ type ServiceContext struct {
 	Secret    []byte
 	Status    *authn.StatusCache
 	Consumer  *mq.Consumer
-	Likes     repository.LikeProjection
+	// MerchantConsumer 消费 merchant.changed.v1 并投影到 merchant_geo。
+	MerchantConsumer *mq.Consumer
+	// Relay 发布 discovery_outbox 里的商家投影事件。
+	Relay *outboxservice.OutboxRelay
+	MQURL string
+	Likes repository.LikeProjection
 	// InternalJobToken authenticates scheduler-only RPCs such as rank rebuild.
 	InternalJobToken string
 	XXLJob           *xxljob.Runtime
 
-	closeFn func() error
-	pingFn  func(context.Context) error
+	closeFn   func() error
+	pingFn    func(context.Context) error
+	publisher *mq.Publisher
 }
 
 type accountPort struct {
@@ -200,6 +215,50 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	pingFn = db.Ping
 	accounts = accountPort{client: identity}
 
+	// Discovery 自己的 MongoDB：本地地图层（POI/道路/行政区）和商家地图投影。
+	// 和 MySQL 一样在启动时做一次带超时的 ping；配置了却连不上就启动失败，
+	// 健康检查里 MySQL 与 Mongo 的错误分开报。
+	mongoURI := strings.TrimSpace(c.MongoURI)
+	if mongoURI == "" {
+		mongoURI = strings.TrimSpace(os.Getenv("DISCOVERY_MONGO_URI"))
+	}
+	mongoDatabase := strings.TrimSpace(c.MongoDatabase)
+	if mongoDatabase == "" {
+		mongoDatabase = strings.TrimSpace(os.Getenv("DISCOVERY_MONGO_DATABASE"))
+	}
+	if mongoDatabase == "" {
+		mongoDatabase = "cityflow_discovery"
+	}
+	var mongoStore *discoverymongo.Store
+	if mongoURI != "" {
+		mongoCtx, cancelMongo := context.WithTimeout(context.Background(), 15*time.Second)
+		mongoStore, err = discoverymongo.Open(mongoCtx, platformmongo.Config{URI: mongoURI, Database: mongoDatabase})
+		cancelMongo()
+		if err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("discovery mongo: %w", err)
+		}
+		previousClose, previousPing := closeFn, pingFn
+		closeFn = func() error {
+			closeCtx, cancelClose := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancelClose()
+			mongoErr := mongoStore.Close(closeCtx)
+			if mysqlErr := previousClose(); mysqlErr != nil {
+				return mysqlErr
+			}
+			return mongoErr
+		}
+		pingFn = func(ctx context.Context) error {
+			if err := previousPing(ctx); err != nil {
+				return fmt.Errorf("mysql: %w", err)
+			}
+			if err := mongoStore.Ping(ctx); err != nil {
+				return fmt.Errorf("mongo: %w", err)
+			}
+			return nil
+		}
+	}
+
 	statusCache := authn.NewStatusCacheWithOptions(authn.StatusCacheOptions{TTL: time.Minute, CheckTimeout: 500 * time.Millisecond, FailureBackoff: 250 * time.Millisecond}, func(ctx context.Context, subject, token string) (bool, error) {
 		if identity == nil {
 			return false, errors.New("identity service is unavailable")
@@ -271,21 +330,83 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 	}
 	likeSvc := merchantservice.NewMerchantLikeService(merchantLikes, merchants, hotRanking, store)
 	likeSvc.SetHotSnapshot(store)
-	var mapService *discoverymaps.TrustedSearch
+
+	// 在线高德（TrustedSearch）始终只在显式配置了 key 与 Redis 配额缓存时装配；
+	// PermitCache 跟随授权开关（默认 false），没授权就不缓存供应商结果。
+	var onlineMap *discoverymaps.TrustedSearch
 	if strings.TrimSpace(settings.AmapWebKey) != "" && mapCache != nil {
 		provider := &maps.GuardedAmap{
 			Provider:    maps.NewAmap(settings.AmapWebKey),
 			Cache:       mapCache,
-			PermitCache: true,
-			DistrictTTL: time.Hour,
-			SearchTTL:   time.Minute,
-			CityTTL:     10 * time.Minute,
-			RouteTTL:    time.Minute,
+			PermitCache: settings.AmapAllowed,
+			DistrictTTL: settings.DistrictTTL,
+			SearchTTL:   settings.SearchTTL,
+			CityTTL:     settings.CityTTL,
+			RouteTTL:    settings.RouteTTL,
 			HotCities:   hotCityAliases(settings.DefaultCity, settings.DefaultAdcode),
 		}
-		mapService = &discoverymaps.TrustedSearch{GuardedAmap: provider, Places: trusted, Adcode: settings.DefaultAdcode}
-	} else if strings.TrimSpace(settings.AmapWebKey) == "" {
-		log.Printf("warning: AMAP_WEB_SERVICE_KEY is not set; Discovery map endpoints will return 503")
+		onlineMap = &discoverymaps.TrustedSearch{GuardedAmap: provider, Places: trusted, Adcode: settings.DefaultAdcode}
+	}
+	// 本地路网/POI/行政区读 Discovery 自己的 MongoDB；路网图在后台预热。
+	var localMap *maps.Local
+	if mongoStore != nil {
+		localMap = maps.NewLocal(mongoStore, trusted, settings.DefaultCity, settings.DefaultAdcode)
+		center := location.Point{Latitude: settings.CenterLatitude, Longitude: settings.CenterLongitude}
+		if center.Valid() {
+			localMap.Center = center
+		}
+		go func() {
+			warmCtx, cancelWarm := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancelWarm()
+			localMap.Warm(warmCtx)
+		}()
+	}
+	var mapService MapService
+	switch strings.ToLower(settings.ServiceProvider) {
+	case "local":
+		if localMap == nil {
+			log.Printf("warning: MAP_SERVICE_PROVIDER=local requires DISCOVERY_MONGO_URI; Discovery map endpoints will return 503")
+		}
+		mapService = localMap
+	case "hybrid":
+		switch {
+		case onlineMap != nil && localMap != nil:
+			mapService = maps.NewHybrid(onlineMap, localMap)
+		case onlineMap != nil:
+			log.Printf("warning: MAP_SERVICE_PROVIDER=hybrid without MongoDB falls back to Amap only")
+			mapService = onlineMap
+		case localMap != nil:
+			log.Printf("warning: MAP_SERVICE_PROVIDER=hybrid without Amap falls back to local MongoDB data only")
+			mapService = localMap
+		default:
+			log.Printf("warning: no map service configured; Discovery map endpoints will return 503")
+		}
+	default: // amap
+		mapService = onlineMap
+		if onlineMap == nil && strings.TrimSpace(settings.AmapWebKey) == "" {
+			log.Printf("warning: AMAP_WEB_SERVICE_KEY is not set; Discovery map endpoints will return 503")
+		}
+	}
+
+	// 商家地图投影：Mongo 存在时装配 outbox 中继和 merchant.changed.v1 消费者。
+	var merchantGeo MerchantGeoProjection
+	var merchantConsumer *mq.Consumer
+	var relay *outboxservice.OutboxRelay
+	var publisher *mq.Publisher
+	if mongoStore != nil {
+		merchantGeo = mongoStore.MerchantGeo()
+		if mqURL != "" {
+			merchantConsumer = mq.NewConsumer(mqURL, "discovery.merchant-geo", merchant.ProjectionEventType)
+			publisher = mq.NewPublisher(mqURL)
+			probeCtx, cancelProbe := context.WithTimeout(context.Background(), 2*time.Second)
+			if probeErr := publisher.Probe(probeCtx); probeErr != nil {
+				log.Printf("warning: MQ broker probe failed: %v; merchant projection relay will keep retrying", probeErr)
+			}
+			cancelProbe()
+			relay = outboxservice.NewOutboxRelay(discoverymysql.OutboxStore{Store: store}, publisher, 2*time.Second, 50)
+		} else {
+			log.Printf("warning: MQ broker is not configured; merchant projection outbox stays pending")
+		}
 	}
 	public := MapPublic{
 		CityConfigured:   mapService != nil,
@@ -312,6 +433,9 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		if mapRedis != nil {
 			_ = mapRedis.Close()
 		}
+		if publisher != nil {
+			_ = publisher.Close()
+		}
 		return originalClose()
 	}
 
@@ -336,6 +460,7 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		MapCache:         mapCache,
 		MapPublic:        public,
 		UploadDir:        absoluteUpload,
+		MerchantGeo:      merchantGeo,
 		Identity:         identity,
 		Task:             task,
 		Reaction:         reaction,
@@ -343,11 +468,15 @@ func NewServiceContext(c config.Config) (*ServiceContext, error) {
 		Secret:           []byte(secret),
 		Status:           statusCache,
 		Consumer:         consumer,
+		MerchantConsumer: merchantConsumer,
+		Relay:            relay,
+		MQURL:            mqURL,
 		Likes:            likes,
 		InternalJobToken: internalJobToken,
 		XXLJob:           jobRuntime,
 		closeFn:          closeFn,
 		pingFn:           pingFn,
+		publisher:        publisher,
 	}, nil
 }
 
@@ -357,6 +486,9 @@ func (s *ServiceContext) Close() error {
 	}
 	if s.Consumer != nil {
 		_ = s.Consumer.Close()
+	}
+	if s.MerchantConsumer != nil {
+		_ = s.MerchantConsumer.Close()
 	}
 	if s.closeFn != nil {
 		return s.closeFn()

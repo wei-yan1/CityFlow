@@ -43,7 +43,7 @@ type (
 		SaveMyMedia(ctx context.Context, in *IdBody, opts ...grpc.CallOption) (*JsonReply, error)
 		UploadImage(ctx context.Context, in *UploadRequest, opts ...grpc.CallOption) (*JsonReply, error)
 		MapConfig(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error)
-		MapMerchants(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error)
+		MapMerchants(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error)
 		MapSearch(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error)
 		MapNearby(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error)
 		MapRiding(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error)
@@ -147,7 +147,7 @@ func (m *defaultDiscovery) MapConfig(ctx context.Context, in *Empty, opts ...grp
 	return client.MapConfig(ctx, in, opts...)
 }
 
-func (m *defaultDiscovery) MapMerchants(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*JsonReply, error) {
+func (m *defaultDiscovery) MapMerchants(ctx context.Context, in *QueryRequest, opts ...grpc.CallOption) (*JsonReply, error) {
 	client := pb.NewDiscoveryClient(m.cli.Conn())
 	return client.MapMerchants(ctx, in, opts...)
 }
